@@ -1,7 +1,6 @@
 package webui
 
 import (
-	"fmt"
 	"math"
 	"net/url"
 	"strconv"
@@ -21,11 +20,11 @@ import (
 // chartHeading names the picture on screen, not the span. The calendar
 // draws one cell per day whatever the span is, so it stays "Day by day"
 // where the bars would have widened to months.
-func chartHeading(span insights.Span, chart string) string {
+func chartHeading(l Lang, span insights.Span, chart string) string {
 	if chart == chartCalendar {
-		return insights.BucketDay.Heading()
+		return l.T(insights.BucketDay.Heading())
 	}
-	return span.Bucket().Heading()
+	return l.T(span.Bucket().Heading())
 }
 
 // spanCaption is what the headline total says underneath itself.
@@ -34,11 +33,11 @@ func chartHeading(span insights.Span, chart string) string {
 // qualifier: there, that distinguishes the phone's own reading from the
 // server's. Here every figure on the page is already every device, so
 // saying it would be answering a question nobody asked.
-func spanCaption(span insights.Span) string {
+func spanCaption(l Lang, span insights.Span) string {
 	if span == insights.SpanAllTime {
-		return "In total"
+		return l.T("In total")
 	}
-	return span.Label()
+	return l.T(span.Label())
 }
 
 // paceValue is progression per hour as a percentage, which is the one
@@ -145,35 +144,35 @@ func bucketStart(day time.Time, bucket insights.Bucket) time.Time {
 }
 
 // bucketCaption is what one bar is labelled with.
-func bucketCaption(start time.Time, bucket insights.Bucket) string {
+func bucketCaption(l Lang, start time.Time, bucket insights.Bucket) string {
 	switch bucket {
 	case insights.BucketWeek:
-		return start.Format("2 Jan")
+		return start.Format(dateFormatShort(l))
 	case insights.BucketMonth:
-		return start.Format("Jan")
+		return monthCaption(l, start)
 	case insights.BucketYear:
 		return start.Format("2006")
 	default:
-		return start.Format("Mon")
+		return weekdayCaption(l, start)
 	}
 }
 
 // bucketTitle is the whole answer, for a tooltip and a screen reader:
 // which stretch of time, and how much reading in it.
-func bucketTitle(c bucketCell, bucket insights.Bucket) string {
-	when := c.Start.Format("2 Jan 2006")
+func bucketTitle(l Lang, c bucketCell, bucket insights.Bucket) string {
+	when := c.Start.Format(dateFormatLong(l))
 	switch bucket {
 	case insights.BucketWeek:
-		when = "week of " + c.Start.Format("2 Jan 2006")
+		when = l.T("week of %s", c.Start.Format(dateFormatLong(l)))
 	case insights.BucketMonth:
-		when = c.Start.Format("January 2006")
+		when = monthYearCaption(l, c.Start)
 	case insights.BucketYear:
 		when = c.Start.Format("2006")
 	}
 	if c.Minutes <= 0 {
-		return "Nothing read during " + when
+		return l.T("Nothing read during %s", when)
 	}
-	return readingMinutes(c.Minutes) + " during " + when
+	return l.T("%s during %s", readingMinutes(l, c.Minutes), when)
 }
 
 // layOutBars turns a run of days into a row of bars, one per bucket.
@@ -183,7 +182,7 @@ func bucketTitle(c bucketCell, bucket insights.Bucket) string {
 // absolute scale would flatten a quiet fortnight into nothing. The
 // colour stays absolute (cellClass), so a green bar means the same
 // amount of reading here as it does on the heatmap.
-func layOutBars(days []DayCell, bucket insights.Bucket) barChart {
+func layOutBars(l Lang, days []DayCell, bucket insights.Bucket) barChart {
 	cells := bucketSeries(days, bucket)
 	chart := barChart{Bars: make([]barCell, 0, len(cells))}
 	busiest := 0.0
@@ -209,7 +208,7 @@ func layOutBars(days []DayCell, bucket insights.Bucket) barChart {
 	for i, c := range cells {
 		caption := ""
 		if everyBar || (last-i)%barCaptionEvery == 0 {
-			caption = bucketCaption(c.Start, bucket)
+			caption = bucketCaption(l, c.Start, bucket)
 		}
 		amount := ""
 		if labelled {
@@ -219,10 +218,10 @@ func layOutBars(days []DayCell, bucket insights.Bucket) barChart {
 			Class:   cellBucketClass(c) + " " + barHeightClass(c.Minutes/busiest),
 			Caption: caption,
 			Amount:  amount,
-			Title:   bucketTitle(c, bucket),
+			Title:   bucketTitle(l, c, bucket),
 		})
 	}
-	chart.Label = chartLabel(days)
+	chart.Label = chartLabel(l, days)
 	return chart
 }
 
@@ -289,8 +288,8 @@ type heatCell struct {
 // Weeks start on Monday. The server does not know the reader's locale,
 // and guessing it from a timezone would be worse than picking one;
 // Monday is what the ISO week is, and what the rest of this UI assumes.
-func layOutHeatmap(days []DayCell) heatGrid {
-	grid := heatGrid{Label: chartLabel(days)}
+func layOutHeatmap(l Lang, days []DayCell) heatGrid {
+	grid := heatGrid{Label: chartLabel(l, days)}
 	if len(days) == 0 {
 		return grid
 	}
@@ -309,7 +308,7 @@ func layOutHeatmap(days []DayCell) heatGrid {
 			Date:    d.Date,
 			Minutes: d.Minutes,
 			Class:   cellClass(d.Minutes),
-			Title:   heatTitle(d),
+			Title:   heatTitle(l, d),
 		})
 	}
 	// Pad the last column out to a full week: a ragged column would let
@@ -321,7 +320,7 @@ func layOutHeatmap(days []DayCell) heatGrid {
 	var running time.Month
 	for i := 0; i < len(cells); i += daysInWeek {
 		week := heatWeek{Days: cells[i : i+daysInWeek]}
-		if opens, name := opensMonth(week.Days, running); name != "" {
+		if opens, name := opensMonth(l, week.Days, running); name != "" {
 			running, week.Month = opens, name
 		}
 		grid.Weeks = append(grid.Weeks, week)
@@ -337,7 +336,7 @@ func layOutHeatmap(days []DayCell) heatGrid {
 // column after the one holding the first of the month would put every
 // label up to six days late — a label that has drifted off the thing
 // it names is worse than no label.
-func opensMonth(week []heatCell, running time.Month) (time.Month, string) {
+func opensMonth(l Lang, week []heatCell, running time.Month) (time.Month, string) {
 	for _, c := range week {
 		if c.Blank {
 			continue
@@ -347,16 +346,16 @@ func opensMonth(week []heatCell, running time.Month) (time.Month, string) {
 			return running, ""
 		}
 		if d.Month() != running {
-			return d.Month(), d.Format("Jan")
+			return d.Month(), monthCaption(l, d)
 		}
 	}
 	return running, ""
 }
 
 // chartLabel is what a screen reader is told instead of the picture.
-func chartLabel(days []DayCell) string {
+func chartLabel(l Lang, days []DayCell) string {
 	if len(days) == 0 {
-		return "no reading recorded"
+		return l.T("no reading recorded")
 	}
 	total := 0.0
 	active := 0
@@ -366,19 +365,19 @@ func chartLabel(days []DayCell) string {
 			active++
 		}
 	}
-	return fmt.Sprintf("daily reading, %s to %s: %s over %d days with reading",
-		days[0].Date, days[len(days)-1].Date, readingMinutes(total), active)
+	return l.T("daily reading, %s to %s: %s over %d days with reading",
+		days[0].Date, days[len(days)-1].Date, readingMinutes(l, total), active)
 }
 
 // heatTitle is one square's whole answer: which day, and how much
 // reading on it.
-func heatTitle(d DayCell) string {
+func heatTitle(l Lang, d DayCell) string {
 	when := d.Date
 	if day, err := time.Parse(insights.DayFormat, d.Date); err == nil {
-		when = day.Format("2 Jan 2006")
+		when = day.Format(dateFormatLong(l))
 	}
 	if d.Minutes <= 0 {
-		return "Nothing read on " + when
+		return l.T("Nothing read on %s", when)
 	}
-	return readingMinutes(d.Minutes) + " on " + when
+	return l.T("%s on %s", readingMinutes(l, d.Minutes), when)
 }

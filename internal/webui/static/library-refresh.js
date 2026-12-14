@@ -20,6 +20,15 @@
 import { refreshRunner } from "./pull-refresh.js";
 import { armPull, pullIndicator } from "./pull-refresh-dom.js";
 
+// i18n.js is a plain script the page also loads directly: importing it
+// here keeps the module graph self-contained, and it degrades to the
+// English key where there is no document.
+import "./i18n.js";
+
+// The test harness evaluates these modules without running the import,
+// so the fallback has to stand on its own: it answers in English.
+const t = globalThis.liseurT ?? ((key) => key);
+
 const indicator = pullIndicator(document.getElementById("pull-indicator"));
 const account = document.body?.dataset.offlineAccount || "";
 
@@ -122,7 +131,7 @@ async function redraw() {
     window.location.assign(response.url);
     return;
   }
-  if (!response.ok) throw new Error("The shelf could not be refreshed.");
+  if (!response.ok) throw new Error(t("The shelf could not be refreshed."));
   const parsed = new DOMParser()
     .parseFromString(await response.text(), "text/html");
   const fresh = parsed.querySelector("#content .page");
@@ -135,7 +144,7 @@ async function redraw() {
       window.location.reload();
       return;
     }
-    throw new Error("The shelf could not be refreshed.");
+    throw new Error(t("The shelf could not be refreshed."));
   }
   target.replaceWith(document.adoptNode(fresh));
   // The new markup carries the reveal sentinel and the rest of the

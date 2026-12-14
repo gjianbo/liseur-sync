@@ -156,14 +156,14 @@ func (s *Server) handleSpotifyLibrary(w http.ResponseWriter, r *http.Request, a 
 	}
 	connected, err := sp.Connected(r.Context(), u.ID)
 	if err != nil {
-		http.Error(w, "Could not check the Spotify connection.", http.StatusInternalServerError)
+		http.Error(w, langOf(r).T("Could not check the Spotify connection."), http.StatusInternalServerError)
 		return
 	}
 	var rows []spotifyLibraryRow
 	if connected {
 		rows, err = s.spotifyLibrary(r.Context(), u.ID)
 		if err != nil {
-			http.Error(w, "Could not load linked books.", http.StatusInternalServerError)
+			http.Error(w, langOf(r).T("Could not load linked books."), http.StatusInternalServerError)
 			return
 		}
 	}
@@ -345,7 +345,7 @@ func (s *Server) handleSpotifyCallback(w http.ResponseWriter, r *http.Request) {
 			// stays under whatever prefix a proxy mounted the UI at.
 			self := "callback?" + next.Encode()
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			spotifyCallbackBouncePage(self).Render(r.Context(), w)
+			spotifyCallbackBouncePage(langOf(r), self).Render(r.Context(), w)
 			return
 		}
 		redirectRel(w, relPrefix(r.URL.Path)+"login", http.StatusSeeOther)
@@ -362,7 +362,7 @@ func (s *Server) handleSpotifyCallback(w http.ResponseWriter, r *http.Request) {
 	if errCode := strings.TrimSpace(r.URL.Query().Get("error")); errCode != "" {
 		msg := "Spotify authorization was cancelled."
 		if errCode != "access_denied" {
-			msg = "Spotify authorization failed (" + errCode + ")."
+			msg = langOf(r).T("Spotify authorization failed (%s).", errCode)
 		}
 		s.redirectWithFlash(w, r, st.ReturnTo, "", msg)
 		return
@@ -449,14 +449,14 @@ func (s *Server) handleBookSpotifySearch(
 			v.Searched = true
 			v.SearchResults, err = sp.Search(r.Context(), u.ID, query, title)
 			if err != nil {
-				applySpotifyError(v, err)
+				applySpotifyError(langOf(r), v, err)
 			}
 		}
 	}
 	if live {
 		if !v.NeedReconnect && v.Link == nil {
 			fragmentHTML(w)
-			spotifySearchResults(bookPagePrefix(bookID), csrfFor(a), *v).Render(r.Context(), w)
+			spotifySearchResults(bookPagePrefix(bookID), langOf(r), csrfFor(a), *v).Render(r.Context(), w)
 			return
 		}
 		w.Header().Set("HX-Retarget", "#spotify-card")
@@ -495,7 +495,7 @@ func (s *Server) handleBookSpotifyLink(
 		return
 	}
 	if err != nil {
-		applySpotifyError(v, err)
+		applySpotifyError(langOf(r), v, err)
 	} else {
 		v.Link = &link
 		v.Notice = "Linked to Spotify."
@@ -587,7 +587,7 @@ func (s *Server) handleBookSpotifyPreview(
 	}
 	preview, err := sp.PreviewSync(r.Context(), u.ID, book, *v.Link, linear)
 	if err != nil {
-		applySpotifyError(v, err)
+		applySpotifyError(langOf(r), v, err)
 		s.renderBookSpotifyCard(w, r, a, u, *v)
 		return
 	}
@@ -727,7 +727,7 @@ func (s *Server) renderBookSpotifyCard(
 ) {
 	if isHTMX(r) {
 		fragmentHTML(w)
-		bookSpotifyCard(bookPagePrefix(v.BookID), csrfFor(a), v).Render(r.Context(), w)
+		bookSpotifyCard(bookPagePrefix(v.BookID), langOf(r), csrfFor(a), v).Render(r.Context(), w)
 		return
 	}
 	page, ok := s.bookView(r, u, v.BookID)
@@ -788,7 +788,7 @@ func (s *Server) defaultSpotifyQuery(ctx context.Context, u *store.User, book st
 	return query
 }
 
-func applySpotifyError(v *BookSpotifyView, err error) {
+func applySpotifyError(l Lang, v *BookSpotifyView, err error) {
 	switch {
 	case errors.Is(err, store.ErrConflict):
 		v.ErrMsg = "Positions changed. Refresh and try again."
@@ -806,7 +806,7 @@ func applySpotifyError(v *BookSpotifyView, err error) {
 	case errors.Is(err, spotify.ErrRateLimited):
 		var rle spotify.RateLimitError
 		if errors.As(err, &rle) && rle.RetryAfter > 0 {
-			v.ErrMsg = fmt.Sprintf("Spotify asked us to slow down. Try again in %s.", rle.RetryAfter.Round(time.Second))
+			v.ErrMsg = spotifyRetryMessage(l, rle.RetryAfter)
 		} else {
 			v.ErrMsg = "Spotify asked us to slow down. Wait a moment and try again."
 		}
@@ -817,6 +817,32 @@ func applySpotifyError(v *BookSpotifyView, err error) {
 	default:
 		v.ErrMsg = "Could not reach Spotify right now. Try again in a moment."
 	}
+}
+
+func spotifyRetryMessage(l Lang, retryAfter time.Duration) string {
+	delay := retryAfter.Round(time.Second)
+	if l == langZH {
+		return l.T("Spotify asked us to slow down. Try again in %s.", l.T("%d s", int64(delay/time.Second)))
+	}
+	return l.T("Spotify asked us to slow down. Try again in %s.", delay)
+}
+
+// The stored Spotify status may predate this request and its language choice.
+func spotifyProblem(l Lang, problem string) string {
+	if raw, ok := strings.CutPrefix(problem, "spotify rate limited; retry after "); ok {
+		if d, err := time.ParseDuration(raw); err == nil {
+			return spotifyRetryMessage(l, d)
+		}
+	}
+	return l.Error(problem)
+}
+
+func spotifyDescription(l Lang, ab spotify.Audiobook) string {
+	credit := ""
+	if len(ab.Narrators) > 0 {
+		credit = l.T("Read by %s", l.byline(ab.Narrators))
+	}
+	return ab.Description(credit)
 }
 
 func spotifyChecked(value string) string {
@@ -940,7 +966,7 @@ func (s *Server) handleSpotifyAction(w http.ResponseWriter, r *http.Request, a s
 		v.Status, err = sp.Run(ctx, u.ID, book.ID, cmd)
 	}
 	if err != nil {
-		applySpotifyError(v, err)
+		applySpotifyError(langOf(r), v, err)
 	} else {
 		v.Align = cmd.Action == "check"
 		switch {
@@ -976,7 +1002,7 @@ func (s *Server) handleSpotifySync(w http.ResponseWriter, r *http.Request, a sto
 	}
 	if err := sp.Poll(r.Context(), u.ID); err != nil {
 		v := BookSpotifyView{}
-		applySpotifyError(&v, err)
+		applySpotifyError(langOf(r), &v, err)
 		s.redirectWithFlash(w, r, "settings", "", v.ErrMsg)
 		return
 	}

@@ -11,8 +11,18 @@ import { sectionHrefIn } from "../static/reader-restore.js";
 import { seekScrubber } from "../static/audio-seek.js";
 import { screenWakeLock } from "../static/audio-wake-lock.js";
 import {
+
   installMediaSession, updateMediaPosition, setMediaPlaybackState, clearMediaSession,
 } from "../static/audio-media-session.js";
+
+// The page fills %s / %d through liseurT; a harness has no page, so
+// this stands in with the same substitution and answers in the English
+// key. A plain identity function would hide a wrong argument count.
+function translate(key, ...args) {
+  let i = 0;
+  return String(key).replace(/%%|%[sd]/g, (m) =>
+    m === "%%" ? "%" : i < args.length ? String(args[i++]) : m);
+}
 
 const source = readFileSync(new URL("../static/reader-app.js", import.meta.url), "utf8");
 const deferred = () => {
@@ -72,6 +82,7 @@ function player({ wakeLock } = {}) {
   let timerID = 0;
   const timers = new Map();
   const context = createContext({
+    t: translate,
     openSession, resolveListeningCheckpointFraction, resolveSessionEndFraction,
     planAudioTicketRefresh, AbortController, URL, console,
     ...narrationModule, sectionHrefIn,

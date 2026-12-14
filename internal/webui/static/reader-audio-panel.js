@@ -1,3 +1,17 @@
+import "./i18n.js";
+
+const t = globalThis.liseurT ?? ((key) => key);
+
+
+// The dock corners, named the way a person says them rather than the
+// way the attribute spells them.
+const DOCK_LABELS = {
+  top: "Dock player to top",
+  left: "Dock player to left",
+  right: "Dock player to right",
+  bottom: "Dock player to bottom",
+  "bottom-right": "Reset player to bottom right",
+};
 const STORAGE_KEY = "liseur.reader.audio-panel.v1";
 const EDGES = ["top", "right", "bottom", "left", "bottom-right", "free"];
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
@@ -64,7 +78,9 @@ export function audioPanel(panel, { toolbar, footer, stage, toggle, win = window
     try { win.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs)); } catch {}
   }
   function announce() {
-    announcement.textContent = prefs.edge === "free" ? "Player moved" : "Player docked " + prefs.edge.replace("-", " ");
+    announcement.textContent = prefs.edge === "free"
+      ? t("Player moved")
+      : t("Player docked to %s", t(DOCK_LABELS[prefs.edge] || prefs.edge));
   }
   function place(position) {
     panel.style.left = `${position.x}px`;
@@ -145,8 +161,8 @@ export function audioPanel(panel, { toolbar, footer, stage, toggle, win = window
     panel.dataset.audioSize = prefs.size;
     details.hidden = prefs.size === "mini";
     sizeButton.setAttribute("aria-expanded", String(!details.hidden));
-    sizeButton.setAttribute("aria-label", details.hidden ? "Expand audiobook player" : "Minimize audiobook player");
-    sizeButton.title = details.hidden ? "Expand player" : "Minimize player";
+    sizeButton.setAttribute("aria-label", details.hidden ? t("Expand audiobook player") : t("Minimize audiobook player"));
+    sizeButton.title = details.hidden ? t("Expand player") : t("Minimize player");
   }
   on(sizeButton, "click", () => {
     finishDrag(true);

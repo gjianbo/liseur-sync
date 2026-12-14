@@ -71,7 +71,7 @@ templ searchBody(prefix string, lang Lang, csrf string, v SearchView) {
 			} else {
 				<table>
 					<thead>
-						<tr><th scope="col">{ lang.T("Title") }</th><th scope="col">{ lang.T("Added") }</th></tr>
+						<tr><th scope="col">{ lang.T("Title") }</th><th scope="col">{ lang.T("Date added") }</th></tr>
 					</thead>
 					for _, b := range v.Books {
 						<tr>

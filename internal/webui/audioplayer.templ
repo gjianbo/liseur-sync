@@ -10,9 +10,11 @@ type audioPlayerView struct {
 	Src      string
 	Seconds  float64
 	Chapters []BookAudioChapter
+	Lang     Lang
 }
 
 templ audioPlayer(v audioPlayerView) {
+	{{ lang := v.Lang }}
 	<aside
 		id="reader-audio-bar"
 		class={ "reader-audio-bar", templ.KV("reader-audio-inline", v.Inline) }
@@ -22,7 +24,7 @@ templ audioPlayer(v audioPlayerView) {
 		} else {
 			data-audio-size="mini"
 		}
-		aria-label="Audiobook player"
+		aria-label={ lang.T("Audiobook player") }
 		hidden?={ !v.Inline }
 	>
 		if v.Inline {
@@ -33,18 +35,18 @@ templ audioPlayer(v audioPlayerView) {
 		<div class="reader-audio-summary">
 			<div class="reader-audio-header">
 				if !v.Inline {
-					<button type="button" class="reader-audio-btn reader-audio-handle" data-audio-handle aria-label="Move audiobook player" title="Drag to move; arrow keys move, Shift moves faster" aria-describedby="reader-audio-move-help">
+					<button type="button" class="reader-audio-btn reader-audio-handle" data-audio-handle aria-label={ lang.T("Move audiobook player") } title={ lang.T("Drag to move; arrow keys move, Shift moves faster") } aria-describedby="reader-audio-move-help">
 						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 							<path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"></path>
 						</svg>
 					</button>
 				}
 				<div class="reader-audio-heading">
-					<span id="reader-audio-chapter" class="reader-audio-chapter">Audiobook</span>
+					<span id="reader-audio-chapter" class="reader-audio-chapter">{ lang.T("Audiobook") }</span>
 					<span class="reader-audio-times"><span id="reader-audio-current">0:00</span><span class="reader-audio-total">&nbsp;/&nbsp;<span id="reader-audio-duration">{ audioClock(v.Seconds) }</span></span></span>
 				</div>
 				if !v.Inline {
-					<button type="button" class="reader-audio-btn reader-audio-size-btn" data-audio-size aria-label="Expand audiobook player" aria-expanded="false" aria-controls="reader-audio-details" title="Expand player">
+					<button type="button" class="reader-audio-btn reader-audio-size-btn" data-audio-size aria-label={ lang.T("Expand audiobook player") } aria-expanded="false" aria-controls="reader-audio-details" title={ lang.T("Expand player") }>
 						<svg class="reader-audio-expand-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 							<path d="M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5"></path>
 						</svg>
@@ -52,7 +54,7 @@ templ audioPlayer(v audioPlayerView) {
 							<path d="M8 3v5H3M16 3v5h5M3 16h5v5M21 16h-5v5"></path>
 						</svg>
 					</button>
-					<button type="button" id="reader-audio-close" class="reader-audio-btn" title="Close audiobook player" aria-label="Close audiobook player">
+					<button type="button" id="reader-audio-close" class="reader-audio-btn" title={ lang.T("Close audiobook player") } aria-label={ lang.T("Close audiobook player") }>
 						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 							<path d="m6 6 12 12M18 6 6 18"></path>
 						</svg>
@@ -60,17 +62,17 @@ templ audioPlayer(v audioPlayerView) {
 				}
 			</div>
 			<div class="reader-audio-transport">
-				<button type="button" id="reader-audio-back" class="reader-audio-btn reader-audio-skip" title="Back 15 seconds" aria-label="Back 15 seconds">
+				<button type="button" id="reader-audio-back" class="reader-audio-btn reader-audio-skip" title={ lang.T("Back 15 seconds") } aria-label={ lang.T("Back 15 seconds") }>
 					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 						<path d="M3 10a9 9 0 1 1 2.7 8.4M3 4v6h6"></path>
 					</svg>
 					<span aria-hidden="true">15</span>
 				</button>
-				<button type="button" id="reader-audio-play" class="reader-audio-btn reader-audio-play-btn" data-playing="false" title="Play or pause audiobook" aria-label="Play audiobook">
+				<button type="button" id="reader-audio-play" class="reader-audio-btn reader-audio-play-btn" data-playing="false" title={ lang.T("Play or pause audiobook") } aria-label={ lang.T("Play audiobook") }>
 					<svg class="reader-audio-play-icon" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"></path></svg>
 					<svg class="reader-audio-pause-icon" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"></rect><rect x="14" y="5" width="4" height="14" rx="1"></rect></svg>
 				</button>
-				<button type="button" id="reader-audio-fwd" class="reader-audio-btn reader-audio-skip" title="Forward 30 seconds" aria-label="Forward 30 seconds">
+				<button type="button" id="reader-audio-fwd" class="reader-audio-btn reader-audio-skip" title={ lang.T("Forward 30 seconds") } aria-label={ lang.T("Forward 30 seconds") }>
 					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 						<path d="M21 10a9 9 0 1 0-2.7 8.4M21 4v6h-6"></path>
 					</svg>
@@ -88,12 +90,12 @@ templ audioPlayer(v audioPlayerView) {
 					max="1000"
 					step="1"
 					value="0"
-					aria-label="Seek audiobook"
+					aria-label={ lang.T("Seek audiobook") }
 				/>
 			</div>
 			<div class="reader-audio-settings-row">
-				<label class="reader-audio-rate-label" for="reader-audio-rate">Speed</label>
-				<select id="reader-audio-rate" class="reader-audio-rate" aria-label="Playback speed">
+				<label class="reader-audio-rate-label" for="reader-audio-rate">{ lang.T("Speed") }</label>
+				<select id="reader-audio-rate" class="reader-audio-rate" aria-label={ lang.T("Playback speed") }>
 					<option value="0.75">0.75×</option>
 					<option value="1" selected>1.0×</option>
 					<option value="1.25">1.25×</option>
@@ -103,22 +105,22 @@ templ audioPlayer(v audioPlayerView) {
 				</select>
 				if v.Inline {
 					if len(v.Chapters) > 0 {
-						<label class="reader-audio-rate-label" for="reader-audio-chapters">Chapter</label>
-						<select id="reader-audio-chapters" class="reader-audio-rate" aria-label="Chapter">
+						<label class="reader-audio-rate-label" for="reader-audio-chapters">{ lang.T("Chapter") }</label>
+						<select id="reader-audio-chapters" class="reader-audio-rate" aria-label={ lang.T("Chapter") }>
 							for _, c := range v.Chapters {
 								<option value={ c.Value }>{ c.Clock + " · " + orPlaceholder(c.Title) }</option>
 							}
 						</select>
 					}
 				} else {
-					<button type="button" id="reader-audio-follow" class="reader-audio-pill active" aria-pressed="true" title="Toggle page follow mode">Following audio</button>
-					<button type="button" id="reader-audio-highlight" class="reader-audio-pill active" aria-pressed="true" title="Highlight the sentence being read">Highlight</button>
+					<button type="button" id="reader-audio-follow" class="reader-audio-pill active" aria-pressed="true" title={ lang.T("Toggle page follow mode") }>{ lang.T("Following audio") }</button>
+					<button type="button" id="reader-audio-highlight" class="reader-audio-pill active" aria-pressed="true" title={ lang.T("Highlight the sentence being read") }>{ lang.T("Highlight") }</button>
 				}
 			</div>
 			if !v.Inline {
 				<div class="reader-audio-text-actions">
-					<button type="button" id="reader-audio-from-page" class="reader-audio-text-btn" title="Seek audio to current page" hidden>Play from page</button>
-					<button type="button" id="reader-audio-to-audio" class="reader-audio-text-btn" title="Jump page to current audio timestamp">Locate in text</button>
+					<button type="button" id="reader-audio-from-page" class="reader-audio-text-btn" title={ lang.T("Seek audio to current page") } hidden>{ lang.T("Play from page") }</button>
+					<button type="button" id="reader-audio-to-audio" class="reader-audio-text-btn" title={ lang.T("Jump page to current audio timestamp") }>{ lang.T("Locate in text") }</button>
 				</div>
 			}
 			<span
@@ -131,34 +133,34 @@ templ audioPlayer(v audioPlayerView) {
 				aria-atomic="true"
 			></span>
 			if !v.Inline {
-				<div class="reader-audio-position" aria-label="Player position">
-					<span class="reader-audio-position-label">Position</span>
-					<div class="reader-audio-docking" role="group" aria-label="Player position">
-						<button type="button" class="reader-audio-btn" data-audio-dock="top" aria-label="Dock player to top" title="Dock player to top">
+				<div class="reader-audio-position" aria-label={ lang.T("Player position") }>
+					<span class="reader-audio-position-label">{ lang.T("Position") }</span>
+					<div class="reader-audio-docking" role="group" aria-label={ lang.T("Player position") }>
+						<button type="button" class="reader-audio-btn" data-audio-dock="top" aria-label={ lang.T("Dock player to top") } title={ lang.T("Dock player to top") }>
 							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 								<rect x="3" y="3" width="18" height="18" rx="3"></rect>
 								<path d="M3 8h18"></path>
 							</svg>
 						</button>
-						<button type="button" class="reader-audio-btn" data-audio-dock="left" aria-label="Dock player to left" title="Dock player to left">
+						<button type="button" class="reader-audio-btn" data-audio-dock="left" aria-label={ lang.T("Dock player to left") } title={ lang.T("Dock player to left") }>
 							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 								<rect x="3" y="3" width="18" height="18" rx="3"></rect>
 								<path d="M8 3v18"></path>
 							</svg>
 						</button>
-						<button type="button" class="reader-audio-btn" data-audio-dock="right" aria-label="Dock player to right" title="Dock player to right">
+						<button type="button" class="reader-audio-btn" data-audio-dock="right" aria-label={ lang.T("Dock player to right") } title={ lang.T("Dock player to right") }>
 							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 								<rect x="3" y="3" width="18" height="18" rx="3"></rect>
 								<path d="M16 3v18"></path>
 							</svg>
 						</button>
-						<button type="button" class="reader-audio-btn" data-audio-dock="bottom" aria-label="Dock player to bottom" title="Dock player to bottom">
+						<button type="button" class="reader-audio-btn" data-audio-dock="bottom" aria-label={ lang.T("Dock player to bottom") } title={ lang.T("Dock player to bottom") }>
 							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 								<rect x="3" y="3" width="18" height="18" rx="3"></rect>
 								<path d="M3 16h18"></path>
 							</svg>
 						</button>
-						<button type="button" class="reader-audio-btn" data-audio-dock="bottom-right" aria-label="Reset player to bottom right" title="Reset player to bottom right">
+						<button type="button" class="reader-audio-btn" data-audio-dock="bottom-right" aria-label={ lang.T("Reset player to bottom right") } title={ lang.T("Reset player to bottom right") }>
 							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 								<rect x="3" y="3" width="18" height="18" rx="3"></rect>
 								<path d="M12 17h5v-5M17 17l-6-6"></path>
@@ -169,7 +171,7 @@ templ audioPlayer(v audioPlayerView) {
 			}
 		</div>
 		if !v.Inline {
-			<span id="reader-audio-move-help" class="reader-audio-sr">Drag to move, or use arrow keys. Hold Shift for larger steps. Escape cancels a drag. Expand for docking controls.</span>
+			<span id="reader-audio-move-help" class="reader-audio-sr">{ lang.T("Drag to move, or use arrow keys. Hold Shift for larger steps. Escape cancels a drag. Expand for docking controls.") }</span>
 			<span class="reader-audio-sr" data-audio-announcement role="status" aria-live="polite"></span>
 		}
 	</aside>

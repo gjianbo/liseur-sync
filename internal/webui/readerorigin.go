@@ -110,6 +110,7 @@ func (s *Server) handleReaderHandoff(w http.ResponseWriter, r *http.Request, a s
 	// policy, so it is told rather than left to guess.
 	q := url.Values{}
 	q.Set("api", here)
+	q.Set("lang", string(langOf(r)))
 	q.Set("back", here+strings.TrimSuffix(r.URL.Path, "/read"))
 	target := s.Cfg.ReaderOrigin + "/ui/books/" + escaped + "/read?" + q.Encode() +
 		"#t=" + url.QueryEscape(secret)
@@ -167,6 +168,7 @@ func (s *Server) handleDetachedReaderPage(w http.ResponseWriter, r *http.Request
 		apiBase = apiOrigin + "/"
 	}
 	readerPage(ReaderView{
+		Lang:        langFromURL(r),
 		BookID:      bookID,
 		Detached:    true,
 		BackURL:     back,

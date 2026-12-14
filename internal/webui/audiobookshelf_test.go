@@ -257,6 +257,12 @@ func TestAudiobookshelfPickerSearchAndAlignment(t *testing.T) {
 	}
 	check("state=unmatched&audio=le+guin&item_id=partial", "Outside this filter",
 		"50.0%–70.0%", "Chapitre 37", "partial recording", `value="confirm"`, `value="g"`)
+	code, translated := getWithCookies(t, ts, "/ui/audiobookshelf?item_id=partial&notice=Chapter+sync+confirmed.", cookie, langCookie(langZH))
+	for _, want := range []string{`<html lang="zh-Hans"`, "搜索有声书", "待确认", "已确认按章节同步。", "匹配章节"} {
+		if code != http.StatusOK || !strings.Contains(translated, want) {
+			t.Fatalf("Chinese Audiobookshelf page returned %d or did not contain %q", code, want)
+		}
+	}
 	check("item_id=linear", "entire ebook", `value="linear"`)
 	check("state=paused", "Ebook unavailable", "Unlink…", "item_id=paused&amp;state=paused#item-paused")
 	check("state=paused&item_id=paused", "Restore access", "Your reading history stays intact", `name="generation" value="g3"`, `value="unlink">Confirm unlink`)

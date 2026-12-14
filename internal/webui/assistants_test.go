@@ -195,6 +195,21 @@ func TestOAuthConsentFlow(t *testing.T) {
 	}
 }
 
+func TestOAuthConsentExplainsBookTextInChinese(t *testing.T) {
+	ts, _ := assistantsServer(t)
+	login := postRaw(t, ts, nil, "/ui/login", url.Values{
+		"username": {"alice"}, "password": {"hunter2hunter"},
+	})
+	readBody(t, login)
+	cookies := append(login.Cookies(), langCookie(langZH))
+	status, body := getWithCookies(t, ts, "/ui/oauth/authorize?"+authorizeQuery(nil), cookies...)
+	if status != http.StatusOK || !strings.Contains(body, "连接 Test Assistant？") ||
+		!strings.Contains(body, "包括尚未读到的正文") ||
+		strings.Contains(body, "including text beyond your reading position") {
+		t.Fatalf("Chinese authorization screen did not explain the requested access (status %d)", status)
+	}
+}
+
 func TestOAuthConsentInternationalizedRedirect(t *testing.T) {
 	ts, st := assistantsServer(t)
 	redirect := "https://b%C3%BCcher.example:8443/callback"

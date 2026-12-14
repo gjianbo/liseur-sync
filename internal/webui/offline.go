@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io/fs"
 	"net/http"
 	"sort"
@@ -20,8 +21,10 @@ const offlineRevisionPlaceholder = "__OFFLINE_SHELL_REVISION__"
 // Render with a fixed nonce only for hashing; navigation responses get fresh ones.
 var offlineWorker = sync.OnceValues(func() ([]byte, error) {
 	var reader bytes.Buffer
-	if err := readerPage(offlineReaderView("revision"), "").Render(context.Background(), &reader); err != nil {
-		return nil, err
+	for _, l := range langs {
+		if err := readerPage(offlineReaderView(l, "revision"), "").Render(context.Background(), &reader); err != nil {
+			return nil, err
+		}
 	}
 	revision, err := offlineShellRevision(staticFS, reader.Bytes())
 	if err != nil {
@@ -59,6 +62,9 @@ func offlineShellRevision(assets fs.FS, reader []byte) (string, error) {
 	hash.Write(reader)
 	hash.Write([]byte(readerPolicy("", "revision")))
 	hash.Write([]byte(uiPolicy))
+	// The shell carries the catalog in its body, so a new translation
+	// must invalidate the cached shell just like a changed asset.
+	hash.Write([]byte(langZH.jsCatalog()))
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }
 
@@ -80,6 +86,8 @@ var offlineAssetTypes = map[string]string{
 }
 
 var offlineReaderAssets = map[string]string{
+	"i18n.js":                   "application/javascript; charset=utf-8",
+	"offline-locale.js":         "application/javascript; charset=utf-8",
 	"audio-media-session.js":    "application/javascript; charset=utf-8",
 	"audio-seek.js":             "application/javascript; charset=utf-8",
 	"audio-wake-lock.js":        "application/javascript; charset=utf-8",
@@ -122,8 +130,29 @@ func offlineContent() fs.FS {
 	return sub
 }
 
+func offlineShellPage(l Lang) ([]byte, error) {
+	data, err := fs.ReadFile(offlineContent(), "shell.html")
+	if err != nil {
+		return nil, err
+	}
+	page := strings.Replace(string(data), `<html lang="en">`, `<html lang="`+string(l)+`">`, 1)
+	page = strings.Replace(page, "<body>", `<body data-i18n="`+html.EscapeString(l.jsCatalog())+`">`, 1)
+	return []byte(page), nil
+}
+
 func handleOfflineAsset(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/ui/offline/")
+	if name == "shell.html" {
+		page, err := offlineShellPage(langFromURL(r))
+		if err != nil {
+			http.Error(w, "offline shell unavailable", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", offlineAssetTypes[name])
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(page)
+		return
+	}
 	if name == "sw.js" {
 		script, err := offlineWorker()
 		if err != nil {
@@ -172,7 +201,14 @@ func handleOfflineReaderAsset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOfflineShell(w http.ResponseWriter, r *http.Request, _ store.AuthSession, _ *store.User) {
-	serveOfflineAsset(w, "shell.html", "no-store")
+	page, err := offlineShellPage(langFromURL(r))
+	if err != nil {
+		http.Error(w, "offline shell unavailable", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(page)
 }
 
 func (s *Server) handleOfflineAccount(w http.ResponseWriter, r *http.Request, a store.AuthSession, u *store.User) {

@@ -737,6 +737,12 @@ func TestSpotifyLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := check("Chapitre 2", "0:50", "Reading", "Listening")
+	code, translated := getWithCookies(t, e.ts, path, e.cookie, langCookie(langZH))
+	for _, want := range []string{`<html lang="zh-Hans"`, "Spotify 有声书", ">在读</span>", ">收听</span>", "上次检查："} {
+		if code != http.StatusOK || !strings.Contains(translated, want) {
+			t.Fatalf("Chinese Spotify shelf returned %d or did not contain %q", code, want)
+		}
+	}
 	if strings.Count(html, ">50%</span>") != 2 {
 		t.Fatal("missing reading or listening progress")
 	}

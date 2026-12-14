@@ -1,3 +1,7 @@
+import "./i18n.js";
+
+const t = globalThis.liseurT ?? ((key) => key);
+
 import { css, Resource } from "./vendor/readium/readium.js";
 
 const virtualOrigin = "https://publication.invalid/";
@@ -121,16 +125,16 @@ export class ReaderPublication {
 
   async bytes(href, rootHref = href.split("#")[0]) {
     const key = href.split("#")[0];
-    if (!this.entries.has(key) || this.closed) throw Error("Unavailable publication resource");
+    if (!this.entries.has(key) || this.closed) throw Error(t("Unavailable publication resource"));
     this.addReferrer(key, rootHref);
     if (!this.raw.has(key)) {
       const pending = (async () => {
         const response = await this.request(this.prefix + key, { signal: this.controller.signal });
         if (!response.ok) throw Error(response.status === 409
-          ? "The publication changed. Open the book again from your library."
-          : "A publication resource could not be loaded.");
+          ? t("The publication changed. Open the book again from your library.")
+          : t("A publication resource could not be loaded."));
         const bytes = await response.arrayBuffer();
-        if (this.closed || !this.current(response)) throw Error("The reader credential changed. Open the book again from your library.");
+        if (this.closed || !this.current(response)) throw Error(t("The reader credential changed. Open the book again from your library."));
         return new Uint8Array(bytes);
       })();
       this.raw.set(key, pending);
@@ -178,7 +182,7 @@ export class ReaderPublication {
     const type = this.entries.get(href)?.type || "application/xhtml+xml";
     const text = decodeText(await this.bytes(href, rootHref));
     const doc = new DOMParser().parseFromString(text, type === "text/html" ? type : "application/xml");
-    if (doc.querySelector("parsererror")) throw Error("The publication contains invalid markup.");
+    if (doc.querySelector("parsererror")) throw Error(t("The publication contains invalid markup."));
     stripPublicationCode(doc);
     doc.documentElement.setAttribute("data-reader-href", href);
     if (transform) await this.transform(doc, href, ancestors, rootHref);

@@ -26,8 +26,8 @@ func TestReadingDurationMatchesTheApp(t *testing.T) {
 		{72 * time.Hour, "3 d", "3d"},
 		{51 * time.Hour, "2 d 3 h", "2d3h"},
 	} {
-		if got := readingDuration(tc.in); got != tc.full {
-			t.Errorf("readingDuration(%s) = %q, want %q", tc.in, got, tc.full)
+		if got := readingDuration(langEN, tc.in); got != tc.full {
+			t.Errorf("readingDuration(langEN, %s) = %q, want %q", tc.in, got, tc.full)
 		}
 		if got := compactDuration(tc.in); got != tc.flat {
 			t.Errorf("compactDuration(%s) = %q, want %q", tc.in, got, tc.flat)
@@ -47,8 +47,8 @@ func TestReadingDurationNeverRoundsUp(t *testing.T) {
 		{24*time.Hour - time.Second, "23 h 59 min"},
 		{48*time.Hour - time.Second, "1 d 23 h"},
 	} {
-		if got := readingDuration(tc.in); got != tc.want {
-			t.Errorf("readingDuration(%s) = %q, want %q", tc.in, got, tc.want)
+		if got := readingDuration(langEN, tc.in); got != tc.want {
+			t.Errorf("readingDuration(langEN, %s) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }
@@ -68,9 +68,9 @@ func TestCompactDurationPadsItsMinutes(t *testing.T) {
 // takes them has to agree with the one that takes a duration.
 func TestReadingMinutesAgreesWithReadingDuration(t *testing.T) {
 	for _, minutes := range []float64{0, 0.4, 1, 45, 120, 125, 1440, 3060} {
-		want := readingDuration(time.Duration(minutes * float64(time.Minute)))
-		if got := readingMinutes(minutes); got != want {
-			t.Errorf("readingMinutes(%v) = %q, want %q", minutes, got, want)
+		want := readingDuration(langEN, time.Duration(minutes*float64(time.Minute)))
+		if got := readingMinutes(langEN, minutes); got != want {
+			t.Errorf("readingMinutes(langEN, %v) = %q, want %q", minutes, got, want)
 		}
 	}
 }
@@ -82,8 +82,8 @@ func TestSittingsCountsInWords(t *testing.T) {
 		1: "Read in one sitting",
 		2: "Read in 2 sittings",
 	} {
-		if got := sittings(n); got != want {
-			t.Errorf("sittings(%d) = %q, want %q", n, got, want)
+		if got := sittings(langEN, n); got != want {
+			t.Errorf("sittings(langEN, %d) = %q, want %q", n, got, want)
 		}
 	}
 }
@@ -133,12 +133,12 @@ func TestReadingKeepsMeasuredTimeAtBothExtremes(t *testing.T) {
 		got   string
 		wants string
 	}{
-		{"half a second", readingDuration(asDuration(0.5, time.Second)), "Less than a minute"},
-		{"a millisecond", readingDuration(asDuration(0.001, time.Second)), "Less than a minute"},
-		{"nothing at all", readingDuration(asDuration(0, time.Second)), "None"},
-		{"the API's largest active time", readingDuration(
+		{"half a second", readingDuration(langEN, asDuration(0.5, time.Second)), "Less than a minute"},
+		{"a millisecond", readingDuration(langEN, asDuration(0.001, time.Second)), "Less than a minute"},
+		{"nothing at all", readingDuration(langEN, asDuration(0, time.Second)), "None"},
+		{"the API's largest active time", readingDuration(langEN,
 			asDuration(9007199254740991.0/1000, time.Second)), "106751 d 23 h"},
-		{"minutes past what a duration holds", readingMinutes(1e18), "106751 d 23 h"},
+		{"minutes past what a duration holds", readingMinutes(langEN, 1e18), "106751 d 23 h"},
 	} {
 		if tc.got != tc.wants {
 			t.Errorf("%s: got %q, want %q", tc.name, tc.got, tc.wants)

@@ -9,6 +9,15 @@ import {
   deploymentPrefix,
 } from "./offline-storage.js";
 
+// i18n.js is a plain script the page also loads directly: importing it
+// here keeps the module graph self-contained, and it degrades to the
+// English key where there is no document.
+import "./i18n.js";
+
+// The test harness evaluates these modules without running the import,
+// so the fallback has to stand on its own: it answers in English.
+const t = globalThis.liseurT ?? ((key) => key);
+
 const account = document.body?.dataset.offlineAccount;
 const partition = storagePartition();
 export const offlineAccountReady = account
@@ -44,15 +53,15 @@ document.addEventListener("submit", async event => {
   }
   try {
     const pending = await listOfflineOutbox({ partition, account, state: null });
-    if (pending.length && !window.confirm(
+    if (pending.length && !window.confirm(t(
       "Reading changes on this device are waiting to sync. Signing out will remove them. Continue?",
-    )) return;
+    ))) return;
     signingOut = true;
     await clearOfflineAccount(partition, account);
     form.submit();
   } catch (error) {
     console.warn("offline account data could not be cleared", error);
     signingOut = false;
-    window.alert("Offline data could not be cleared. Please try signing out again.");
+    window.alert(t("Offline data could not be cleared. Please try signing out again."));
   }
 });

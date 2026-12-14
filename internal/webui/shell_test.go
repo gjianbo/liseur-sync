@@ -397,7 +397,7 @@ func TestCreditIsOnEveryPageButTheReader(t *testing.T) {
 
 	// The reader renders its own document, outside the shell.
 	var reader strings.Builder
-	if err := readerPage(offlineReaderView("n0nce"), "").Render(t.Context(), &reader); err != nil {
+	if err := readerPage(offlineReaderView(langEN, "n0nce"), "").Render(t.Context(), &reader); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(reader.String(), "Chmouel Boudjnah") {

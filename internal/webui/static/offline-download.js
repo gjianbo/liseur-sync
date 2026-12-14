@@ -13,6 +13,15 @@ import {
   notifyOfflineChange,
 } from "./offline-storage.js";
 
+// i18n.js is a plain script the page also loads directly: importing it
+// here keeps the module graph self-contained, and it degrades to the
+// English key where there is no document.
+import "./i18n.js";
+
+// The test harness evaluates these modules without running the import,
+// so the fallback has to stand on its own: it answers in English.
+const t = globalThis.liseurT ?? ((key) => key);
+
 const buttons = [...document.querySelectorAll("[data-offline-book]")];
 if (buttons.length) {
   const offlineCapable = globalThis.isSecureContext &&
@@ -47,8 +56,8 @@ if (buttons.length) {
     const link = document.createElement("a");
     link.className = "offline-status-link";
     link.href = offlineShelfURL();
-    link.title = "Open the offline shelf";
-    link.textContent = "Saved offline";
+    link.title = t("Open the offline shelf");
+    link.textContent = t("Saved offline");
     status.textContent = "";
     status.classList.remove("problem");
     status.append(link);
@@ -66,7 +75,7 @@ if (buttons.length) {
       digest: button.dataset.offlineDigest,
     });
     if (!guard()) return false;
-    button.textContent = snapshot ? "Remove offline copy" : "Save offline";
+    button.textContent = snapshot ? t("Remove offline copy") : t("Save offline");
     button.dataset.offlineReady = snapshot ? "1" : "";
     if (snapshot) saySaved(button);
     else say(button, "");
@@ -83,13 +92,13 @@ if (buttons.length) {
       if (reader) {
         if (!await updateReadyState(button, reader, free)) return;
       } else if (free()) {
-        button.textContent = "Save offline";
+        button.textContent = t("Save offline");
         button.dataset.offlineReady = "";
       }
     } catch (stateError) {
       console.warn("offline download state could not be restored", stateError);
       if (!free()) return;
-      button.textContent = "Save offline";
+      button.textContent = t("Save offline");
     }
     if (message !== null && free()) say(button, message, error);
   };
@@ -97,7 +106,7 @@ if (buttons.length) {
   for (const button of buttons) {
     if (!offlineCapable) {
       button.disabled = true;
-      say(button, "Offline reading requires a secure browser connection.", true);
+      say(button, t("Offline reading requires a secure browser connection."), true);
       continue;
     }
     activeAccount(storagePartition())
@@ -107,7 +116,7 @@ if (buttons.length) {
         // The local store is unreadable, so a download could not be
         // kept either. Say so rather than offering a button that lies.
         button.disabled = true;
-        say(button, "Offline reading is unavailable in this browser.", true);
+        say(button, t("Offline reading is unavailable in this browser."), true);
       });
     button.addEventListener("click", async () => {
       if (active) {
@@ -117,7 +126,7 @@ if (buttons.length) {
         const running = active;
         active = null;
         running.controller.abort();
-        say(running.button, "Cancelling…");
+        say(running.button, t("Cancelling…"));
         return;
       }
       button.disabled = false;
@@ -126,8 +135,8 @@ if (buttons.length) {
       active = { controller, button };
       const owns = () => active !== null && active.controller === controller;
       let operationAccount = "";
-      button.textContent = "Cancel download";
-      say(button, "Preparing offline copy…");
+      button.textContent = t("Cancel download");
+      say(button, t("Preparing offline copy…"));
       try {
         const identity = await auth.acquire();
         signal.throwIfAborted();
@@ -140,7 +149,7 @@ if (buttons.length) {
         const authorize = async current => {
           await assertOfflineContext(context);
           if (current.account !== identity.account || current.device !== identity.device)
-            throw new Error("The reading account or device changed.");
+            throw new Error(t("The reading account or device changed."));
         };
         const existing = await getReadySnapshot({
           partition,
@@ -161,10 +170,10 @@ if (buttons.length) {
           notifyOfflineChange();
           if (owns()) {
             button.dataset.offlineReady = "";
-            button.textContent = "Save offline";
-            say(button, "Removed from this device");
+            button.textContent = t("Save offline");
+            say(button, t("Removed from this device"));
           } else {
-            await restore(button, identity.account, "Removed from this device");
+            await restore(button, identity.account, t("Removed from this device"));
           }
         } else {
           const resolve = await auth.request(
@@ -178,11 +187,11 @@ if (buttons.length) {
             },
           );
           if (!resolve.ok || !auth.responseCurrent(resolve))
-            throw new Error("The book could not be prepared for offline sync.");
+            throw new Error(t("The book could not be prepared for offline sync."));
           const resolved = await resolve.json();
           signal.throwIfAborted();
           if (!resolved.work_id)
-            throw new Error("The book has no reading work to sync.");
+            throw new Error(t("The book has no reading work to sync."));
           await downloadPublication({
             ...context,
             request: (path, options) => auth.request(path, { ...options, authorize }),
@@ -196,7 +205,7 @@ if (buttons.length) {
             expectedDigest: button.dataset.offlineDigest,
             signal,
             onProgress: ({ completed, total }) => {
-              if (owns()) say(button, `Downloading ${completed}/${total}…`);
+              if (owns()) say(button, t("Downloading %s of %s…", completed, total));
             },
           });
           notifyOfflineChange();
@@ -209,10 +218,10 @@ if (buttons.length) {
         const owned = owns();
         if (owned) active = null;
         if (error.name === "AbortError") {
-          await restore(button, operationAccount, "Download cancelled");
+          await restore(button, operationAccount, t("Download cancelled"));
         } else if (owned || buttonFree(button)()) {
           const message = error.code === "quota"
-            ? error.message : error.message || "Offline download failed";
+            ? error.message : error.message || t("Offline download failed");
           await restore(button, operationAccount, message, true);
         } else {
           console.warn("superseded offline download failed", error);

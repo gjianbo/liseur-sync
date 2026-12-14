@@ -86,30 +86,30 @@ func splitDuration(d time.Duration) durationParts {
 // hours matter and the minutes do not. Naming every unit all the way
 // down would put "2 d 3 h 14 min" on a card, which is a measurement
 // rather than an answer.
-func readingDuration(d time.Duration) string {
+func readingDuration(l Lang, d time.Duration) string {
 	p := splitDuration(d)
 	switch {
 	case p.none:
-		return "None"
+		return l.T("None")
 	case p.under:
-		return "Less than a minute"
+		return l.T("Less than a minute")
 	case p.days > 0 && p.hours == 0:
-		return strconv.Itoa(p.days) + " d"
+		return l.T("%s d", strconv.Itoa(p.days))
 	case p.days > 0:
-		return strconv.Itoa(p.days) + " d " + strconv.Itoa(p.hours) + " h"
+		return l.T("%s d %s h", strconv.Itoa(p.days), strconv.Itoa(p.hours))
 	case p.hours > 0 && p.minutes == 0:
-		return strconv.Itoa(p.hours) + " h"
+		return l.T("%s h", strconv.Itoa(p.hours))
 	case p.hours > 0:
-		return strconv.Itoa(p.hours) + " h " + strconv.Itoa(p.minutes) + " min"
+		return l.T("%s h %s min", strconv.Itoa(p.hours), strconv.Itoa(p.minutes))
 	default:
-		return strconv.Itoa(p.minutes) + " min"
+		return l.T("%s min", strconv.Itoa(p.minutes))
 	}
 }
 
 // readingMinutes is readingDuration for a count of minutes, which is
 // what the statistics are aggregated in.
-func readingMinutes(minutes float64) string {
-	return readingDuration(asDuration(minutes, time.Minute))
+func readingMinutes(l Lang, minutes float64) string {
+	return readingDuration(l, asDuration(minutes, time.Minute))
 }
 
 // compactDuration is the same duration with the spaces taken out, for a
@@ -163,9 +163,9 @@ func pad2(n int) string {
 // sittings counts sittings in the app's words. "Sitting" rather than
 // "session" throughout: a session is what a server has, a sitting is
 // what a person did.
-func sittings(n int) string {
+func sittings(l Lang, n int) string {
 	if n == 1 {
-		return "Read in one sitting"
+		return l.T("Read in one sitting")
 	}
-	return "Read in " + strconv.Itoa(n) + " sittings"
+	return l.T("Read in %s sittings", strconv.Itoa(n))
 }

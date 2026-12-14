@@ -10,6 +10,7 @@
     <meta name="theme-color" id="offline-theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
     <meta name="theme-color" id="offline-theme-color-dark" media="(prefers-color-scheme: dark)" content="#18181a">
     <script src="./offline-net.js"></script>
+    <script src="./assets/offline-locale.js"></script>
     <link rel="manifest" href="./manifest.json">
     <link rel="icon" href="./icon.svg">
     <link rel="apple-touch-icon" href="./apple-touch-icon.png">
@@ -24,15 +25,15 @@
     <header class="offline-header">
       <a class="brand" id="offline-brand" href="../library"><img class="brand-icon" src="./icon.svg" width="40" height="40" alt=""><span class="brand-name"><span class="brandmark">Liseur</span><span class="suffix">sync</span></span></a>
       <div class="offline-header-actions">
-        <a class="btn offline-needs-network" id="offline-open-library" href="../library">Open library <span aria-hidden="true">→</span></a>
-        <p class="offline-note" id="offline-network-note" role="status" hidden>You're offline, your library will be back when you reconnect.</p>
+        <a class="btn offline-needs-network" id="offline-open-library" href="../library"><span data-i18n-text="Open library">Open library</span> <span aria-hidden="true">→</span></a>
+        <p class="offline-note" id="offline-network-note" role="status" hidden data-i18n-text="You're offline, your library will be back when you reconnect.">You're offline, your library will be back when you reconnect.</p>
       </div>
     </header>
     <main class="offline-shell">
-      <h1>Offline shelf</h1>
-      <p class="muted" id="offline-status" tabindex="-1">Loading saved books…</p>
+      <h1 data-i18n-text="Offline shelf">Offline shelf</h1>
+      <p class="muted" id="offline-status" tabindex="-1" data-i18n-text="Loading saved books…">Loading saved books…</p>
       <p id="offline-notice" class="visually-hidden" role="status" aria-live="polite"></p>
-      <section id="offline-books" class="offline-books" aria-label="Books available offline"></section>
+      <section id="offline-books" class="offline-books" aria-label="Books available offline" data-i18n-aria="Books available offline"></section>
     </main>
   </body>
 </html>

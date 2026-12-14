@@ -255,7 +255,7 @@ templ bookBody(prefix string, lang Lang, csrf string, b BookView) {
 						</div>
 					}
 					<div class="kv-item">
-						<dt>{ lang.T("Added") }</dt>
+						<dt>{ lang.T("Date added") }</dt>
 						<dd>{ b.Added }</dd>
 					</div>
 				</dl>
@@ -267,7 +267,7 @@ templ bookBody(prefix string, lang Lang, csrf string, b BookView) {
 			if b.Audio != nil || b.CanAddAudio {
 				@bookListen(prefix, lang, csrf, b)
 			}
-			@bookSpotifyCard(prefix, csrf, *b.Spotify)
+			@bookSpotifyCard(prefix, lang, csrf, *b.Spotify)
 		</div>
 	} else if b.Audio != nil || b.CanAddAudio {
 		@bookListen(prefix, lang, csrf, b)
@@ -435,7 +435,7 @@ templ bookListen(prefix string, lang Lang, csrf string, b BookView) {
 				}
 			</p>
 			if b.Audio.Playable {
-				@audioPlayer(audioPlayerView{Inline: true, Src: prefix + "books/" + b.ID + "/audio", Seconds: b.Audio.Seconds, Chapters: b.Audio.Chapters})
+				@audioPlayer(audioPlayerView{Inline: true, Src: prefix + "books/" + b.ID + "/audio", Seconds: b.Audio.Seconds, Chapters: b.Audio.Chapters, Lang: lang})
 				<script type="module" src={ prefix + "static/book-audio.js" }></script>
 			} else {
 				<p class="muted">

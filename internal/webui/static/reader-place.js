@@ -1,3 +1,7 @@
+import "./i18n.js";
+
+const t = globalThis.liseurT ?? ((key) => key);
+
 // What to say about a place in a book, so that two devices can be
 // compared by a reader rather than by a program.
 //
@@ -193,7 +197,9 @@ export function placeHere(location, view = {}) {
 export function placeLabel(place) {
   if (!place) return null;
   if (place.page && place.total) {
-    return `${place.exact ? "Page" : "Near page"} ${place.page} of ${place.total}`;
+    return place.exact
+      ? t("Page %s of %s", place.page, place.total)
+      : t("Near page %s of %s", place.page, place.total);
   }
   if (place.fraction === null || place.fraction === undefined) return null;
   return `${Math.round(place.fraction * 100)}%`;
@@ -238,18 +244,18 @@ export function relativeAge(at, now = Date.now()) {
   if (!Number.isFinite(then)) return null;
   const seconds = Math.round((now - then) / 1000);
   if (seconds < 0) return null;
-  if (seconds < 90) return "just now";
+  if (seconds < 90) return t("just now");
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} minutes ago`;
+  if (minutes < 60) return t("%s minutes ago", minutes);
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return hours === 1 ? "an hour ago" : `${hours} hours ago`;
+  if (hours < 24) return hours === 1 ? t("an hour ago") : t("%s hours ago", hours);
   const days = Math.round(hours / 24);
-  if (days === 1) return "yesterday";
-  if (days < 30) return `${days} days ago`;
+  if (days === 1) return t("yesterday");
+  if (days < 30) return t("%s days ago", days);
   const months = Math.round(days / 30);
-  if (months < 12) return months === 1 ? "a month ago" : `${months} months ago`;
+  if (months < 12) return months === 1 ? t("a month ago") : t("%s months ago", months);
   const years = Math.round(months / 12);
-  return years === 1 ? "a year ago" : `${years} years ago`;
+  return years === 1 ? t("a year ago") : t("%s years ago", years);
 }
 
 export const SWIPE_MIN_X = 44;
@@ -290,5 +296,5 @@ export function placeSentence(place, now = Date.now()) {
   const label = placeLabel(place);
   if (!label) return null;
   const age = relativeAge(place?.at, now);
-  return age ? `${label} · ${age}` : label;
+  return age ? t("%s · %s", label, age) : label;
 }

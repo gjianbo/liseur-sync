@@ -14,6 +14,15 @@
 // be thousands of rows, and a reader who never opens the dialog should
 // not be sent all of it inside the markup of every library page.
 
+// i18n.js is a plain script the page also loads directly: importing it
+// here keeps the module graph self-contained, and it degrades to the
+// English key where there is no document.
+import "./i18n.js";
+
+// The test harness evaluates these modules without running the import,
+// so the fallback has to stand on its own: it answers in English.
+const t = globalThis.liseurT ?? ((key) => key);
+
 function dialogFor(id) {
   const dialog = document.getElementById(id);
   if (!dialog || typeof dialog.showModal !== "function") return null;
@@ -46,7 +55,7 @@ async function load(dialog, href) {
   } catch {
     text.value = "";
     if (copyBtn) copyBtn.disabled = true;
-    if (hint) hint.textContent = "The export could not be built. Try the download link.";
+    if (hint) hint.textContent = t("The export could not be built. Try the download link.");
   }
 }
 
@@ -82,7 +91,7 @@ function countLabel(csv) {
   }
   if (lineHasContent) records += 1;
   const books = Math.max(records - 1, 0);
-  return books === 1 ? "1 book." : `${books} books.`;
+  return books === 1 ? t("1 book.") : t("%s books.", books);
 }
 
 async function copy(dialog) {
@@ -102,7 +111,7 @@ async function copy(dialog) {
     text.setSelectionRange(0, 0);
     text.blur();
   }
-  if (status) status.textContent = copied ? "Copied to the clipboard." : "Could not copy.";
+  if (status) status.textContent = copied ? t("Copied to the clipboard.") : t("Could not copy.");
 }
 
 document.addEventListener("click", event => {

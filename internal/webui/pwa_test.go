@@ -80,6 +80,18 @@ func TestOfflineShellRequiresSessionOnline(t *testing.T) {
 	}
 }
 
+func TestOfflineShelfCanServeAMissingCachedLanguage(t *testing.T) {
+	ts, _ := testServer(t)
+	cookie := loginCookie(t, ts)
+	for _, path := range []string{"/ui/offline/?lang=zh-Hans", "/ui/offline/shell.html?lang=zh-Hans"} {
+		code, body := getWithCookies(t, ts, path, cookie, langCookie(langEN))
+		if code != http.StatusOK || !strings.Contains(body, `<html lang="zh-Hans">`) ||
+			!strings.Contains(body, "离线书架") {
+			t.Errorf("%s did not return the requested language (status %d)", path, code)
+		}
+	}
+}
+
 func TestOfflineAssetsArePublicAndRelative(t *testing.T) {
 	ts, _ := testServer(t)
 

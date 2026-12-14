@@ -1,3 +1,14 @@
+import "./assets/i18n.js";
+
+const t = globalThis.liseurT;
+for (const el of document.querySelectorAll("[data-i18n-text]")) {
+  el.textContent = t(el.dataset.i18nText);
+}
+for (const el of document.querySelectorAll("[data-i18n-aria]")) {
+  el.setAttribute("aria-label", t(el.dataset.i18nAria));
+}
+document.title = t("Offline shelf") + " · liseur-sync";
+
 // The cached shell is shared, so apply only the local presentation preference.
 // Missing or unrecognised choices keep the stylesheet's light default.
 const THEME_COLORS = {

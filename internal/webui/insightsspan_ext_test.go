@@ -564,7 +564,7 @@ func TestHeatmapLabelsTheColumnHoldingTheFirst(t *testing.T) {
 	for d := time.Date(2025, 9, 29, 0, 0, 0, 0, time.UTC); d.Before(time.Date(2025, 10, 13, 0, 0, 0, 0, time.UTC)); d = d.AddDate(0, 0, 1) {
 		days = append(days, DayCell{Date: d.Format(insights.DayFormat)})
 	}
-	grid := layOutHeatmap(days)
+	grid := layOutHeatmap(langEN, days)
 	if len(grid.Weeks) != 2 {
 		t.Fatalf("%d columns, want 2", len(grid.Weeks))
 	}

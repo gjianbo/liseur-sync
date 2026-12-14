@@ -1,9 +1,12 @@
 const ROOT = new URL('./', self.location).pathname;
 const CACHE_PREFIX = 'liseur-sync-offline-shell-' + encodeURIComponent(ROOT) + '-';
 const CACHE = CACHE_PREFIX + '__OFFLINE_SHELL_REVISION__';
-const SHELL = new URL('./shell.html', self.location).href;
+const SHELF = './shell.html';
+const READER = './read/';
+const LANGUAGES = ['en', 'zh-Hans'];
+const localizedURL = (path, lang) => new URL(path + '?lang=' + lang, self.location).href;
 const ASSETS = [
-  SHELL,
+  ...[SHELF, READER].flatMap(path => LANGUAGES.map(lang => localizedURL(path, lang))),
   new URL('./manifest.json', self.location).href,
   new URL('./offline.css', self.location).href,
   new URL('./offline-net.js', self.location).href,
@@ -16,7 +19,8 @@ const ASSETS = [
   new URL('./icon-512.png', self.location).href,
   new URL('./icon-maskable-512.png', self.location).href,
   new URL('./apple-touch-icon.png', self.location).href,
-  new URL('./read/', self.location).href,
+  new URL('./assets/offline-locale.js', self.location).href,
+  new URL('./assets/i18n.js', self.location).href,
   new URL('./assets/audio-media-session.js', self.location).href,
   new URL('./assets/audio-seek.js', self.location).href,
   new URL('./assets/audio-wake-lock.js', self.location).href,
@@ -52,10 +56,17 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE)
-      .then((cache) => cache.addAll(ASSETS.map(url => new Request(url, { cache: 'reload' })))),
-  );
+  event.waitUntil(caches.open(CACHE).then(async (cache) => {
+    // One unreachable asset must not leave the whole cache empty: a
+    // partial cache can still serve the shelf. Keep addAll for the
+    // normal path and fall back to individual adds when it fails.
+    try {
+      await cache.addAll(ASSETS.map(url => new Request(url, { cache: 'reload' })));
+    } catch {
+      await Promise.all(ASSETS.map((url) =>
+        cache.add(new Request(url, { cache: 'reload' })).catch(() => {})));
+    }
+  }));
 });
 
 self.addEventListener('activate', (event) => {
@@ -69,10 +80,23 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-async function cachedNavigation(shell, reader) {
+async function cachedNavigation(request, reader, lang) {
   const cache = await caches.open(CACHE);
-  const response = await cache.match(shell);
-  if (!response) return Response.error();
+  const path = reader ? READER : SHELF;
+  const explicit = LANGUAGES.includes(lang);
+  const preferred = explicit ? lang : LANGUAGES[0];
+  let response = await cache.match(localizedURL(path, preferred));
+  if (!response) {
+    const fallback = LANGUAGES.find(candidate => candidate !== preferred);
+    response = await cache.match(localizedURL(path, fallback));
+    // The page supplies a language explicitly on its second navigation.
+    // If that variant was missed during installation, let the server
+    // answer before falling back to the other language.
+    if (explicit || !response) {
+      const fresh = await fetch(request).catch(() => Response.error());
+      if (fresh.ok || !response) return fresh;
+    }
+  }
   if (!reader) return response;
   const headers = new Headers(response.headers);
   const policy = headers.get('Content-Security-Policy') || '';
@@ -95,16 +119,16 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (request.mode === 'navigate' && (url.pathname === ROOT || url.pathname === `${ROOT}read/`)) {
-    const shell = url.pathname === `${ROOT}read/`
-      ? new URL('./read/', self.location).href
-      : SHELL;
-    event.respondWith(cachedNavigation(shell, url.pathname === `${ROOT}read/`));
+    event.respondWith(cachedNavigation(request, url.pathname === `${ROOT}read/`, url.searchParams.get('lang')));
     return;
   }
 
   if (!ASSETS.includes(request.url)) {
     return;
   }
+  // A cache miss is not a reason to fail the request: while the shelf
+  // is online the network can still answer, and a page whose assets
+  // all failed looks like a broken app rather than an offline one.
   event.respondWith(caches.open(CACHE).then(cache => cache.match(request))
-    .then(cached => cached || Response.error()));
+    .then(cached => cached || fetch(request).catch(() => Response.error())));
 });

@@ -25,10 +25,9 @@ type ReaderView struct {
 	IconURL      string
 	IconFallback string
 
-	// ScriptNonce is the per-response CSP nonce for the one module tag
-	// this page carries. Everything else that executes is an import
-	// made by that module ('strict-dynamic'); nothing a publication
-	// smuggles in can present it.
+	// ScriptNonce is the per-response CSP nonce for the page scripts.
+	// Their imports use 'strict-dynamic'; publication content never
+	// sees the nonce.
 	ScriptNonce string
 
 	// PromptTemplate is the account's reader prompt: the text the copy
@@ -47,6 +46,11 @@ type ReaderView struct {
 	// that was told about it.
 	ReadingChoice string
 
+	// Lang is the language the chrome around the book is drawn in. The
+	// publication itself is never touched: a book is in the language it
+	// was written in.
+	Lang Lang
+
 	// Detached says the page is being served from the separate reader
 	// origin (ADR-0007 phase 3), where there is no session and no CSRF
 	// token. Everything the reader needs then arrives in the URL
@@ -56,10 +60,14 @@ type ReaderView struct {
 }
 
 templ readerPage(v ReaderView, csrf string) {
+	{{ lang := v.Lang }}
 	<!doctype html>
-	<html lang="en">
+	<html lang={ string(v.Lang) }>
 		<head>
 			<meta charset="utf-8"/>
+			if v.Offline {
+				<script src={ v.StaticBase + "offline-locale.js" } nonce={ v.ScriptNonce }></script>
+			}
 			<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
 			// The reader's palette lives in localStorage, so the server
 			// cannot name it. This pair is what the status bar gets until
@@ -90,6 +98,7 @@ templ readerPage(v ReaderView, csrf string) {
 				data-offline={ boolAttr(v.Offline) }
 				data-prompt-template={ v.PromptTemplate }
 				data-reading-choice={ v.ReadingChoice }
+				data-i18n={ v.Lang.jsCatalog() }
 				hidden
 			></div>
 			<header class="reader-bar">
@@ -98,8 +107,8 @@ templ readerPage(v ReaderView, csrf string) {
 						type="button"
 						id="reader-toc-button"
 						class="reader-icon-btn reader-toc-button"
-						title="Table of contents (t)"
-						aria-label="Table of contents"
+						title={ lang.T("Table of contents (t)") }
+						aria-label={ lang.T("Table of contents") }
 					>
 						<svg
 							width="16"
@@ -115,7 +124,7 @@ templ readerPage(v ReaderView, csrf string) {
 							<path d="M4 6h16M4 12h16M4 18h16"></path>
 						</svg>
 					</button>
-					<a class="reader-back" href={ templ.SafeURL(v.BackURL) } title="Back">
+					<a class="reader-back" href={ templ.SafeURL(v.BackURL) } title={ lang.T("Back") }>
 						<svg
 							width="16"
 							height="16"
@@ -129,7 +138,7 @@ templ readerPage(v ReaderView, csrf string) {
 						>
 							<path d="M19 12H5m7-7l-7 7 7 7"></path>
 						</svg>
-						<span class="reader-back-label">Back</span>
+						<span class="reader-back-label">{ lang.T("Back") }</span>
 					</a>
 				</div>
 				<div class="reader-title">
@@ -142,37 +151,37 @@ templ readerPage(v ReaderView, csrf string) {
 					// never sees a font choice, which is why there is no form
 					// action and no CSRF token anywhere near it.
 					<details class="reader-settings" id="reader-settings">
-						<summary class="reader-icon-btn" title="Reader settings" aria-label="Reader settings">Aa</summary>
+						<summary class="reader-icon-btn" title={ lang.T("Reader settings") } aria-label={ lang.T("Reader settings") }>Aa</summary>
 						<form id="reader-settings-form" autocomplete="off">
 							<fieldset>
-								<legend>Theme</legend>
-								<label class="chip"><input type="radio" name="theme" value="original"/> Publisher</label>
-								<label class="chip"><input type="radio" name="theme" value="light"/> Light</label>
-								<label class="chip"><input type="radio" name="theme" value="sepia"/> Sepia</label>
-								<label class="chip"><input type="radio" name="theme" value="dark"/> Dark</label>
+								<legend>{ lang.T("Theme") }</legend>
+								<label class="chip"><input type="radio" name="theme" value="original"/> { lang.T("Book's own") }</label>
+								<label class="chip"><input type="radio" name="theme" value="light"/> { lang.T("Light") }</label>
+								<label class="chip"><input type="radio" name="theme" value="sepia"/> { lang.T("Sepia") }</label>
+								<label class="chip"><input type="radio" name="theme" value="dark"/> { lang.T("Dark") }</label>
 								<label class="chip"><input type="radio" name="theme" value="tokyo-night"/> Tokyo Night</label>
 								<label class="chip"><input type="radio" name="theme" value="rose-pine"/> Rosé Pine</label>
-								<label class="chip"><input type="radio" name="theme" value="black"/> Black</label>
+								<label class="chip"><input type="radio" name="theme" value="black"/> { lang.T("Black") }</label>
 							</fieldset>
 							<fieldset>
-								<legend>Font</legend>
-								<label class="chip"><input type="radio" name="font" value="publisher"/> Publisher</label>
-								<label class="chip"><input type="radio" name="font" value="serif"/> Serif</label>
-								<label class="chip"><input type="radio" name="font" value="sans"/> Sans-serif</label>
+								<legend>{ lang.T("Font") }</legend>
+								<label class="chip"><input type="radio" name="font" value="publisher"/> { lang.T("Book's own") }</label>
+								<label class="chip"><input type="radio" name="font" value="serif"/> { lang.T("Serif") }</label>
+								<label class="chip"><input type="radio" name="font" value="sans"/> { lang.T("Sans-serif") }</label>
 							</fieldset>
 							<div class="row row-size">
-								<label for="reader-size-range">Font size</label>
+								<label for="reader-size-range">{ lang.T("Font size") }</label>
 								<div class="reader-size-control">
-									<button type="button" id="reader-size-down" class="reader-size-step" aria-label="Decrease font size">−</button>
+									<button type="button" id="reader-size-down" class="reader-size-step" aria-label={ lang.T("Decrease font size") }>−</button>
 									<input id="reader-size-range" type="range" name="size" min="70" max="350" step="5"/>
-									<button type="button" id="reader-size-up" class="reader-size-step" aria-label="Increase font size">+</button>
+									<button type="button" id="reader-size-up" class="reader-size-step" aria-label={ lang.T("Increase font size") }>+</button>
 								</div>
 								<output id="reader-size-out"></output>
 							</div>
 							<label class="row">
-								Line spacing
+								{ lang.T("Line spacing") }
 								<select name="spacing">
-									<option value="0">Publisher</option>
+									<option value="0">{ lang.T("Book's own") }</option>
 									<option value="1.2">1.2</option>
 									<option value="1.35">1.35</option>
 									<option value="1.5">1.5</option>
@@ -181,38 +190,38 @@ templ readerPage(v ReaderView, csrf string) {
 								</select>
 							</label>
 							<div class="row2">
-								<label class="chip"><input type="checkbox" name="justify"/> Justify</label>
-								<label class="chip"><input type="checkbox" name="hyphenate"/> Hyphenate</label>
-								<label class="chip"><input type="checkbox" name="autohide"/> Auto-hide bars</label>
+								<label class="chip"><input type="checkbox" name="justify"/> { lang.T("Justify") }</label>
+								<label class="chip"><input type="checkbox" name="hyphenate"/> { lang.T("Hyphenate") }</label>
+								<label class="chip"><input type="checkbox" name="autohide"/> { lang.T("Auto-hide bars") }</label>
 							</div>
 							<label class="row">
-								Columns
+								{ lang.T("Columns") }
 								<select name="columns">
-									<option value="auto">Auto</option>
+									<option value="auto">{ lang.T("Auto") }</option>
 									<option value="1">1</option>
 									<option value="2">2</option>
 								</select>
 							</label>
 							<label class="row">
-								Margins
+								{ lang.T("Margins") }
 								<select name="margin">
-									<option value="none">None</option>
-									<option value="narrow">Narrow</option>
-									<option value="normal">Normal</option>
-									<option value="wide">Wide</option>
+									<option value="none">{ lang.T("None") }</option>
+									<option value="narrow">{ lang.T("Narrow") }</option>
+									<option value="normal">{ lang.T("Normal") }</option>
+									<option value="wide">{ lang.T("Wide") }</option>
 								</select>
 							</label>
 							<div class="row">
-								<label for="reader-footer-mode">Footer</label>
+								<label for="reader-footer-mode">{ lang.T("Footer") }</label>
 								<select id="reader-footer-mode" name="footer">
-									<option value="chapter">Chapter</option>
-									<option value="positions-chapter">Positions left in chapter</option>
-									<option value="time-chapter">Time left in chapter</option>
-									<option value="time-book">Time left in book</option>
-									<option value="empty">Empty</option>
+									<option value="chapter">{ lang.T("Chapter") }</option>
+									<option value="positions-chapter">{ lang.T("Positions left in chapter") }</option>
+									<option value="time-chapter">{ lang.T("Time left in chapter") }</option>
+									<option value="time-book">{ lang.T("Time left in book") }</option>
+									<option value="empty">{ lang.T("Empty") }</option>
 								</select>
 							</div>
-							<button type="button" id="reader-settings-reset">Reset to defaults</button>
+							<button type="button" id="reader-settings-reset">{ lang.T("Reset to defaults") }</button>
 						</form>
 					</details>
 					// The prompt button (see static/reader-prompt.js) is
@@ -223,8 +232,8 @@ templ readerPage(v ReaderView, csrf string) {
 						type="button"
 						id="reader-prompt-copy"
 						class="reader-icon-btn reader-prompt-btn"
-						title="Copy a prompt about this passage"
-						aria-label="Copy a prompt about this passage"
+						title={ lang.T("Copy a prompt about this passage") }
+						aria-label={ lang.T("Copy a prompt about this passage") }
 					>
 						<svg
 							width="16"
@@ -246,8 +255,8 @@ templ readerPage(v ReaderView, csrf string) {
 						type="button"
 						id="reader-audio-toggle"
 						class="reader-icon-btn reader-audio-toggle"
-						title="Listen to audiobook"
-						aria-label="Listen to audiobook"
+						title={ lang.T("Listen to audiobook") }
+						aria-label={ lang.T("Listen to audiobook") }
 						hidden
 					>
 						<svg
@@ -269,8 +278,8 @@ templ readerPage(v ReaderView, csrf string) {
 						type="button"
 						id="reader-sync"
 						class="reader-icon-btn reader-sync-btn"
-						title="Sync this book (s)"
-						aria-label="Sync this book"
+						title={ lang.T("Sync this book (s)") }
+						aria-label={ lang.T("Sync this book") }
 					>
 						<svg
 							width="16"
@@ -291,8 +300,8 @@ templ readerPage(v ReaderView, csrf string) {
 						type="button"
 						id="reader-fullscreen"
 						class="reader-icon-btn reader-fullscreen-btn"
-						title="Full screen (f)"
-						aria-label="Toggle full screen"
+						title={ lang.T("Full screen (f)") }
+						aria-label={ lang.T("Toggle full screen") }
 					>
 						<svg
 							width="16"
@@ -313,9 +322,9 @@ templ readerPage(v ReaderView, csrf string) {
 			<div class="reader-progress"><div id="reader-progress-bar"></div></div>
 			<div id="reader-chapter-loader" class="reader-chapter-loader" role="status" aria-live="polite" hidden>
 				<span class="reader-chapter-spinner" aria-hidden="true"></span>
-				<span id="reader-chapter-loader-text">Loading chapter…</span>
+				<span id="reader-chapter-loader-text">{ lang.T("Loading chapter…") }</span>
 			</div>
-			<p id="reader-status" class="reader-status">Loading…</p>
+			<p id="reader-status" class="reader-status">{ lang.T("Loading…") }</p>
 			// Both buttons are relabelled at runtime: an offer says where it
 			// would take the reader, and a disagreement says that for each
 			// side. The label here names the panel, not either position.
@@ -325,13 +334,13 @@ templ readerPage(v ReaderView, csrf string) {
 			// device was, how long ago, and the passage it had on screen.
 			// The excerpt is another device's text and arrives as a text
 			// node only.
-			<aside id="reader-catchup" class="reader-catchup" aria-label="Reading position on another device" hidden>
+			<aside id="reader-catchup" class="reader-catchup" aria-label={ lang.T("Reading position on another device") } hidden>
 				<p id="reader-catchup-text" role="status" aria-live="polite"></p>
 				<p id="reader-catchup-detail" class="reader-catchup-detail" hidden></p>
 				<p id="reader-catchup-excerpt" class="reader-catchup-excerpt" hidden></p>
 				<div>
-					<button type="button" id="reader-catchup-accept">Continue there</button>
-					<button type="button" id="reader-catchup-dismiss">Stay here</button>
+					<button type="button" id="reader-catchup-accept">{ lang.T("Continue there") }</button>
+					<button type="button" id="reader-catchup-dismiss">{ lang.T("Stay here") }</button>
 				</div>
 			</aside>
 			// A change the server refused for good is not news, it is a
@@ -339,11 +348,11 @@ templ readerPage(v ReaderView, csrf string) {
 			// the reader either. These are the only two answers there are,
 			// and without them a refusal is a sentence on the page that
 			// nothing can remove.
-			<aside id="reader-stuck" class="reader-catchup reader-stuck" aria-label="Reading changes that could not be saved" hidden>
+			<aside id="reader-stuck" class="reader-catchup reader-stuck" aria-label={ lang.T("Reading changes that could not be saved") } hidden>
 				<p id="reader-stuck-text" role="status" aria-live="polite"></p>
 				<div>
-					<button type="button" id="reader-stuck-retry">Try again</button>
-					<button type="button" id="reader-stuck-discard">Discard</button>
+					<button type="button" id="reader-stuck-retry">{ lang.T("Try again") }</button>
+					<button type="button" id="reader-stuck-discard">{ lang.T("Discard") }</button>
 				</div>
 			</aside>
 			// The table of contents, filled in from the publication's own
@@ -351,12 +360,12 @@ templ readerPage(v ReaderView, csrf string) {
 			// edge, the way Komga does it: every entry is the book's, so
 			// the labels arrive as text nodes only — nothing a publication
 			// writes here is markup.
-			<aside id="reader-toc" class="reader-toc" aria-label="Table of contents" hidden>
-				<h2>Contents</h2>
+			<aside id="reader-toc" class="reader-toc" aria-label={ lang.T("Table of contents") } hidden>
+				<h2>{ lang.T("Contents") }</h2>
 				<nav id="reader-toc-list"></nav>
 			</aside>
 			<div class="reader-stage">
-				<button id="reader-prev" class="reader-turn" type="button" aria-label="Previous page">&lsaquo;</button>
+				<button id="reader-prev" class="reader-turn" type="button" aria-label={ lang.T("Previous page") }>&lsaquo;</button>
 				// foliate-js (ADR-0012) mounts its <foliate-view> element
 				// here and loads each chapter into an iframe of its own
 				// making, from a blob: URL. A blob document inherits this
@@ -384,13 +393,13 @@ templ readerPage(v ReaderView, csrf string) {
 							type="button"
 							id="reader-progress-text"
 							class="reader-footer-edge"
-							title="Go to percentage"
+							title={ lang.T("Go to percentage") }
 						></button>
 						<button
 							type="button"
 							id="reader-chapter"
 							class="reader-footer-mid"
-							title="Click to change what the middle shows"
+							title={ lang.T("Click to change what the middle shows") }
 						>
 							<span id="reader-chapter-label" class="reader-footer-mid-label"></span>
 						</button>
@@ -398,44 +407,42 @@ templ readerPage(v ReaderView, csrf string) {
 							type="button"
 							id="reader-page"
 							class="reader-footer-edge"
-							title="Go to page"
+							title={ lang.T("Go to page") }
 						></button>
 					</div>
 				</div>
-				<button id="reader-next" class="reader-turn" type="button" aria-label="Next page">&rsaquo;</button>
+				<button id="reader-next" class="reader-turn" type="button" aria-label={ lang.T("Next page") }>&rsaquo;</button>
 			</div>
 			// The keyboard help, summoned with "?" like everywhere else. A
 			// native dialog: showModal gives focus trapping and Escape for
 			// free, so the script only has to open and close it.
-			<dialog id="reader-help" class="reader-help" aria-label="Keyboard shortcuts">
-				<h2>Keyboard shortcuts</h2>
+			<dialog id="reader-help" class="reader-help" aria-label={ lang.T("Keyboard shortcuts") }>
+				<h2>{ lang.T("Keyboard shortcuts") }</h2>
 				<table>
 					<tbody>
-						<tr><td><kbd>Space</kbd> / <kbd>Shift</kbd>+<kbd>Space</kbd></td><td>Next / previous page</td></tr>
-						<tr><td><kbd>&rarr;</kbd> <kbd>&larr;</kbd>, <kbd>PgDn</kbd> <kbd>PgUp</kbd></td><td>Next / previous page</td></tr>
-						<tr><td><kbd>l</kbd> <kbd>h</kbd>, <kbd>j</kbd> <kbd>k</kbd></td><td>Next / previous page</td></tr>
-						<tr><td><kbd>Home</kbd> / <kbd>End</kbd></td><td>Beginning / end of book</td></tr>
-						<tr><td><kbd>t</kbd></td><td>Table of contents</td></tr>
-						<tr><td><kbd>g</kbd></td><td>Go to page or percentage</td></tr>
-						<tr><td><kbd>s</kbd></td><td>Sync this book</td></tr>
-						<tr><td><kbd>f</kbd></td><td>Full screen</td></tr>
-						<tr><td><kbd>z</kbd></td><td>Show or hide the bars</td></tr>
-						<tr><td><kbd>?</kbd></td><td>This help</td></tr>
-						<tr><td><kbd>Esc</kbd></td><td>Close help, contents or settings</td></tr>
+						<tr><td><kbd>Space</kbd> / <kbd>Shift</kbd>+<kbd>Space</kbd></td><td>{ lang.T("Next / previous page") }</td></tr>
+						<tr><td><kbd>&rarr;</kbd> <kbd>&larr;</kbd>, <kbd>PgDn</kbd> <kbd>PgUp</kbd></td><td>{ lang.T("Next / previous page") }</td></tr>
+						<tr><td><kbd>l</kbd> <kbd>h</kbd>, <kbd>j</kbd> <kbd>k</kbd></td><td>{ lang.T("Next / previous page") }</td></tr>
+						<tr><td><kbd>Home</kbd> / <kbd>End</kbd></td><td>{ lang.T("Beginning / end of book") }</td></tr>
+						<tr><td><kbd>t</kbd></td><td>{ lang.T("Table of contents") }</td></tr>
+						<tr><td><kbd>g</kbd></td><td>{ lang.T("Go to page or percentage") }</td></tr>
+						<tr><td><kbd>s</kbd></td><td>{ lang.T("Sync this book") }</td></tr>
+						<tr><td><kbd>f</kbd></td><td>{ lang.T("Full screen") }</td></tr>
+						<tr><td><kbd>z</kbd></td><td>{ lang.T("Show or hide the bars") }</td></tr>
+						<tr><td><kbd>?</kbd></td><td>{ lang.T("This help") }</td></tr>
+						<tr><td><kbd>Esc</kbd></td><td>{ lang.T("Close help, contents or settings") }</td></tr>
 					</tbody>
 				</table>
 				<p class="reader-help-note">
-					Click or tap the left and right edges of the page to turn it, and
-					the middle to show or hide the bars. With &ldquo;Auto-hide bars&rdquo;
-					enabled under Aa, they step aside on their own while you read.
+					{ lang.T("Click or tap the left and right edges of the page to turn it, and the middle to show or hide the bars. With “Auto-hide bars” enabled under Aa, they step aside on their own while you read.") }
 				</p>
-				<form method="dialog"><button>Close</button></form>
+				<form method="dialog"><button>{ lang.T("Close") }</button></form>
 			</dialog>
 			<dialog id="reader-goto" class="reader-goto" aria-labelledby="reader-goto-title">
 				<form id="reader-goto-form" method="dialog">
-					<h2 id="reader-goto-title">Go to</h2>
+					<h2 id="reader-goto-title">{ lang.T("Go to") }</h2>
 					<div class="reader-goto-row">
-						<label for="reader-goto-input" id="reader-goto-label" class="reader-goto-label">Location</label>
+						<label for="reader-goto-input" id="reader-goto-label" class="reader-goto-label">{ lang.T("Location") }</label>
 						<input
 							type="number"
 							id="reader-goto-input"
@@ -446,8 +453,8 @@ templ readerPage(v ReaderView, csrf string) {
 						<span id="reader-goto-unit" class="reader-goto-unit"></span>
 					</div>
 					<div class="reader-goto-actions">
-						<button type="button" id="reader-goto-cancel">Cancel</button>
-						<button type="submit" id="reader-goto-submit" class="btn primary">Go</button>
+						<button type="button" id="reader-goto-cancel">{ lang.T("Cancel") }</button>
+						<button type="submit" id="reader-goto-submit" class="btn primary">{ lang.T("Go") }</button>
 					</div>
 				</form>
 			</dialog>
@@ -458,11 +465,11 @@ templ readerPage(v ReaderView, csrf string) {
 			// button here is a fresh press in this document, which is
 			// often exactly what the refused write was missing.
 			<dialog id="reader-prompt-fallback" class="reader-goto" aria-labelledby="reader-prompt-fallback-title">
-				<h2 id="reader-prompt-fallback-title">Copy this prompt</h2>
+				<h2 id="reader-prompt-fallback-title">{ lang.T("Copy this prompt") }</h2>
 				<textarea id="reader-prompt-fallback-text" rows="6" readonly></textarea>
 				<div class="reader-prompt-fallback-actions">
-					<button type="button" id="reader-prompt-fallback-copy" class="btn primary">Copy</button>
-					<form method="dialog"><button>Close</button></form>
+					<button type="button" id="reader-prompt-fallback-copy" class="btn primary">{ lang.T("Copy") }</button>
+					<form method="dialog"><button>{ lang.T("Close") }</button></form>
 				</div>
 			</dialog>
 			// Asked for rather than offered (ADR-0040). Nothing has been
@@ -476,35 +483,35 @@ templ readerPage(v ReaderView, csrf string) {
 			// settles the same disagreement later exactly as it would have
 			// done, so cancelling buys no delay.
 			<dialog id="reader-sync-dialog" class="reader-sync-dialog" aria-labelledby="reader-sync-title">
-				<h2 id="reader-sync-title">This book on your devices</h2>
+				<h2 id="reader-sync-title">{ lang.T("This book on your devices") }</h2>
 				<p id="reader-sync-summary" class="reader-sync-summary"></p>
 				<div class="reader-sync-sides">
 					<section class="reader-sync-side">
-						<h3>Here</h3>
+						<h3>{ lang.T("Here") }</h3>
 						<p id="reader-sync-here" class="reader-sync-place"></p>
 						<p id="reader-sync-here-excerpt" class="reader-catchup-excerpt" hidden></p>
 					</section>
 					<section class="reader-sync-side" id="reader-sync-there-side">
-						<h3>Another device</h3>
+						<h3>{ lang.T("Another device") }</h3>
 						<p id="reader-sync-there" class="reader-sync-place"></p>
 						<p id="reader-sync-excerpt" class="reader-catchup-excerpt" hidden></p>
 					</section>
 					<section class="reader-sync-side" id="reader-sync-furthest-side" hidden>
-						<h3>Furthest seen</h3>
+						<h3>{ lang.T("Furthest seen") }</h3>
 						<p id="reader-sync-furthest" class="reader-sync-place"></p>
 						<p id="reader-sync-furthest-excerpt" class="reader-catchup-excerpt" hidden></p>
 					</section>
 				</div>
 				<div class="reader-sync-actions">
-					<button type="button" id="reader-sync-take">Go to the other position</button>
-					<button type="button" id="reader-sync-keep">Keep this page</button>
-					<button type="button" id="reader-sync-furthest-take" hidden>Go to furthest seen</button>
-					<button type="button" id="reader-sync-furthest-forget" hidden>Forget furthest seen</button>
-					<button type="button" id="reader-sync-back" hidden>Return to previous place</button>
-					<button type="button" id="reader-sync-cancel">Cancel</button>
+					<button type="button" id="reader-sync-take">{ lang.T("Go to the other position") }</button>
+					<button type="button" id="reader-sync-keep">{ lang.T("Keep this page") }</button>
+					<button type="button" id="reader-sync-furthest-take" hidden>{ lang.T("Go to furthest seen") }</button>
+					<button type="button" id="reader-sync-furthest-forget" hidden>{ lang.T("Forget furthest seen") }</button>
+					<button type="button" id="reader-sync-back" hidden>{ lang.T("Return to previous place") }</button>
+					<button type="button" id="reader-sync-cancel">{ lang.T("Cancel") }</button>
 				</div>
 			</dialog>
-			@audioPlayer(audioPlayerView{})
+			@audioPlayer(audioPlayerView{Lang: lang})
 			<script type="module" src={ v.StaticBase + "reader-app.js" } nonce={ v.ScriptNonce }></script>
 		</body>
 	</html>

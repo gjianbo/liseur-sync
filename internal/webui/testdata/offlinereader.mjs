@@ -75,6 +75,7 @@ try {
   await online.call('Network.setCookie', {
     name: cookie.slice(0, split), value: cookie.slice(split + 1), url: base, path: '/',
   });
+  await online.call('Network.setCookie', { name: 'liseur_ui', value: 'lang-en', url: base, path: '/' });
   await online.call('Fetch.enable', { patterns: [{ urlPattern: '*/ui/offline/account', requestStage: 'Request' }] });
   await online.call('Page.navigate', { url: `${base}ui/books/${book}` });
   await wait(online, 'document.readyState === "complete" && !!document.querySelector("[data-offline-book]")', 'Save offline button');
@@ -475,6 +476,24 @@ try {
       && !pill.querySelector('.reader-offline-sync-retry').hidden;
   })()`, 'the sync control returning for a queued change');
   console.log('PASS a retired sync control comes back when the queue is not empty');
+
+  // The worker was installed while English was active. Changing the
+  // preference must select a different cached document without a server.
+  const setLanguage = lang => offline.call('Network.setCookie', {
+    name: 'liseur_ui', value: 'lang-' + lang, url: base, path: '/',
+  });
+  await setLanguage('zh-Hans');
+  await offline.call('Page.navigate', { url: `${base}ui/offline/` });
+  await wait(offline, `document.documentElement.lang === 'zh-Hans'
+    && document.querySelector('h1')?.textContent === '离线书架'
+    && !!document.querySelector('#offline-books a')`, 'Chinese shelf from the English-installed worker');
+  await offline.call('Page.navigate', { url: readerURL });
+  await wait(offline, `document.documentElement.lang === 'zh-Hans' && ${probe}`, 'Chinese reader loads the same book offline');
+  assert.equal(await offline.evaluate(`new URL(location.href).searchParams.get('book')`), book);
+  await setLanguage('en');
+  await offline.call('Page.reload');
+  await wait(offline, `document.documentElement.lang === 'en' && ${probe}`, 'cached reader switches back to English');
+  console.log('PASS the offline shelf and reader follow both language choices');
 } catch (error) {
   console.error(error, JSON.stringify(diagnostics));
   process.exitCode = 1;

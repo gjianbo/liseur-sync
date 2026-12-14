@@ -12,6 +12,10 @@
 (function () {
   'use strict';
 
+  // liseurT comes from static/i18n.js, which the page loads first. The
+  // fallback keeps the file usable where there is no page (node tests).
+  const t = globalThis.liseurT ?? ((key) => key);
+
   // Native dialogs provide focus trapping and Escape handling without
   // adding another UI dependency. Keep the inline form visible when a
   // browser cannot provide that primitive.
@@ -74,7 +78,7 @@
     const select = e.target;
     if (!select || !select.form) return;
     if (select.id === 'book-reading-status') {
-      if (select.value === 'unread' && !window.confirm('Mark unread and reset your synced reading position?')) {
+      if (select.value === 'unread' && !window.confirm(t('Mark unread and reset your synced reading position?'))) {
         select.form.reset();
         return;
       }
@@ -164,9 +168,9 @@
       }, 1500);
     };
     navigator.clipboard.writeText(target.textContent).then(function () {
-      flash('Copied');
+      flash(t('Copied'));
     }, function () {
-      flash('Copy failed');
+      flash(t('Copy failed'));
     });
   });
 
@@ -208,7 +212,7 @@
       form.classList.add('working');
       if (form.classList.contains('upload')) {
         const status = form.querySelector('.uploadstatus');
-        if (status) status.textContent = 'Sending. A large book can take a moment.';
+        if (status) status.textContent = t('Sending. A large book can take a moment.');
       }
     }, 0);
   });
@@ -239,9 +243,9 @@
       document.body.appendChild(region);
     }
     const status = e.detail && e.detail.xhr && e.detail.xhr.status;
-    region.textContent = 'That change could not be made' +
-      (status ? ' (the server answered ' + status + ')' : '') +
-      '. Nothing on this page changed — please try again.';
+    region.textContent = status
+      ? t('That change could not be made (the server answered %s). Nothing on this page changed — please try again.', status)
+      : t('That change could not be made. Nothing on this page changed — please try again.');
     clearTimeout(region._troubleTimer);
     region._troubleTimer = setTimeout(function () { region.remove(); }, 8000);
   }
@@ -267,7 +271,7 @@
     const form = e.target.closest && e.target.closest('.scanform');
     if (!form) return;
     const say = form.querySelector('.scansay');
-    if (say) say.textContent = 'Scanning. This can take a minute.';
+    if (say) say.textContent = t('Scanning. This can take a minute.');
   });
 
   // Multi-file drag and drop upload coordinator for library upload dialog.
@@ -300,7 +304,7 @@
         if (queue) queue.hidden = true;
         if (queueList) queueList.innerHTML = '';
         if (submitBtn) {
-          submitBtn.textContent = 'Send a book';
+          submitBtn.textContent = t('Send a book');
           submitBtn.disabled = false;
         }
         fileInput.value = '';
@@ -310,14 +314,14 @@
       if (queue) queue.hidden = false;
       if (queueCount) {
         queueCount.textContent = queuedFiles.length === 1
-          ? '1 book selected'
-          : queuedFiles.length + ' books selected';
+          ? t('1 book selected')
+          : t('%s books selected', queuedFiles.length);
       }
 
       if (submitBtn && !isUploading) {
         submitBtn.textContent = queuedFiles.length === 1
-          ? 'Upload 1 book'
-          : 'Upload ' + queuedFiles.length + ' books';
+          ? t('Upload 1 book')
+          : t('Upload %s books', queuedFiles.length);
         submitBtn.disabled = false;
       }
 
@@ -339,13 +343,13 @@
           const statusBadge = document.createElement('span');
           statusBadge.className = 'upload-item-badge';
           if (item.status === 'uploading') {
-            statusBadge.textContent = 'Uploading…';
+            statusBadge.textContent = t('Uploading…');
           } else if (item.status === 'done') {
-            statusBadge.textContent = item.duplicate ? 'Duplicate' : 'Added';
+            statusBadge.textContent = item.duplicate ? t('Duplicate') : t('Added');
           } else if (item.status === 'error') {
-            statusBadge.textContent = item.error || 'Failed';
+            statusBadge.textContent = item.error || t('Failed');
           } else {
-            statusBadge.textContent = 'Ready';
+            statusBadge.textContent = t('Ready');
           }
 
           li.appendChild(nameSpan);
@@ -454,7 +458,7 @@
         item.status = 'uploading';
         updateQueueUI();
         if (statusSpan) {
-          statusSpan.textContent = 'Uploading ' + (i + 1) + ' of ' + queuedFiles.length + '…';
+          statusSpan.textContent = t('Uploading %s of %s…', i + 1, queuedFiles.length);
         }
 
         try {
@@ -474,12 +478,12 @@
           } else {
             const data = await resp.json().catch(function () { return {}; });
             item.status = 'error';
-            item.error = data.error || 'Rejected by server';
+            item.error = data.error || t('Rejected by server');
             errorCount++;
           }
         } catch (err) {
           item.status = 'error';
-          item.error = 'Network error';
+          item.error = t('Network error');
           errorCount++;
         }
 
@@ -489,14 +493,16 @@
       isUploading = false;
       if (statusSpan) {
         if (errorCount === 0) {
-          statusSpan.textContent = 'Finished! Added ' + successCount + ' book' + (successCount === 1 ? '' : 's') + '.';
+          statusSpan.textContent = successCount === 1
+            ? t('Finished! Added 1 book.')
+            : t('Finished! Added %s books.', successCount);
         } else {
-          statusSpan.textContent = 'Uploaded ' + successCount + ', ' + errorCount + ' failed.';
+          statusSpan.textContent = t('Uploaded %s, %s failed.', successCount, errorCount);
         }
       }
 
       if (submitBtn) {
-        submitBtn.textContent = 'Done';
+        submitBtn.textContent = t('Done');
         submitBtn.disabled = false;
       }
 

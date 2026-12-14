@@ -48,74 +48,74 @@ templ insightsPage(
 	prefix string, u userCtx, csrf string,
 	sum SummaryData, days []DayCell, recent []SessionRow, books []BookStatRow,
 ) {
-	@layout("Insights", prefix, u, csrf, insightsBody(prefix, csrf, sum, days, recent, books))
+	@layout(u.Lang.T("Insights"), prefix, u, csrf, insightsBody(prefix, u.Lang, csrf, sum, days, recent, books))
 }
 
 templ insightsBody(
-	prefix string, csrf string,
+	prefix string, lang Lang, csrf string,
 	sum SummaryData, days []DayCell, recent []SessionRow, books []BookStatRow,
 ) {
 	<header class="insightshead">
 		<div>
-			<p class="eyebrow">{ sum.Span.Label() }</p>
-			<h1>Insights</h1>
+			<p class="eyebrow">{ lang.T(sum.Span.Label()) }</p>
+			<h1>{ lang.T("Insights") }</h1>
 		</div>
-		@spanPicker(sum.Span)
+		@spanPicker(lang, sum.Span)
 	</header>
-	@headlineTotal(sum)
+	@headlineTotal(lang, sum)
 	<section class="cards">
-		<div class="stat"><span class="stat-icon">@uiIcon("Library")</span><span class="num">{ i2s(sum.BooksRead) }</span><span class="lbl">books read from</span></div>
-		<div class="stat"><span class="stat-icon">@uiIcon("Finished")</span><span class="num">{ i2s(sum.BooksFinished) }</span><span class="lbl">books finished</span></div>
+		<div class="stat"><span class="stat-icon">@uiIcon("Library")</span><span class="num">{ i2s(sum.BooksRead) }</span><span class="lbl">{ lang.T("books read from") }</span></div>
+		<div class="stat"><span class="stat-icon">@uiIcon("Finished")</span><span class="num">{ i2s(sum.BooksFinished) }</span><span class="lbl">{ lang.T("books finished") }</span></div>
 		// The streak deliberately reaches back past the span, so it says
 		// so rather than being left to look like another figure about
 		// the last week.
-		<div class="stat accent"><span class="stat-icon">@uiIcon("Streak")</span><span class="num">{ i2s(sum.StreakDays) }</span><span class="lbl">day streak (all time)</span></div>
-		<div class="stat"><span class="stat-icon">@uiIcon("Sessions")</span><span class="num">{ i2s(sum.Sessions) }</span><span class="lbl">sittings</span></div>
+		<div class="stat accent"><span class="stat-icon">@uiIcon("Streak")</span><span class="num">{ i2s(sum.StreakDays) }</span><span class="lbl">{ lang.T("day streak (all time)") }</span></div>
+		<div class="stat"><span class="stat-icon">@uiIcon("Sessions")</span><span class="num">{ i2s(sum.Sessions) }</span><span class="lbl">{ lang.T("sittings") }</span></div>
 		if sum.Pages > 0 {
-			<div class="stat"><span class="stat-icon">@uiIcon("Pages")</span><span class="num">{ f0(sum.Pages) }</span><span class="lbl">pages</span></div>
+			<div class="stat"><span class="stat-icon">@uiIcon("Pages")</span><span class="num">{ f0(sum.Pages) }</span><span class="lbl">{ lang.T("pages") }</span></div>
 		}
 		// Pace is only known where the reading was measured rather than
 		// inferred, so an unknown one is left out rather than shown as
 		// nought — which would read as "you got nowhere".
 		if sum.SpeedPerHour > 0 {
-			<div class="stat"><span class="stat-icon">@uiIcon("Pace")</span><span class="num">{ paceValue(sum.SpeedPerHour) }</span><span class="lbl">pace</span></div>
+			<div class="stat"><span class="stat-icon">@uiIcon("Pace")</span><span class="num">{ paceValue(sum.SpeedPerHour) }</span><span class="lbl">{ lang.T("pace") }</span></div>
 		}
 	</section>
 	<section class="card">
 		<div class="cardhead">
-			<h2>{ chartHeading(sum.Span, sum.Chart) }</h2>
+			<h2>{ chartHeading(lang, sum.Span, sum.Chart) }</h2>
 			if sum.Calendar {
-				@chartTabs(sum)
+				@chartTabs(lang, sum)
 			}
 		</div>
 		if len(days) == 0 {
-			<p class="muted">Nothing read in this span. Try a longer one.</p>
+			<p class="muted">{ lang.T("Nothing read in this span. Try a longer one.") }</p>
 		} else if sum.Chart == chartCalendar {
-			@readingHeatmap(days)
+			@readingHeatmap(lang, days)
 		} else {
-			@dayBars(days, sum.Bucket)
+			@dayBars(lang, days, sum.Bucket)
 		}
 	</section>
 	if len(books) > 0 {
 		<section class="card" id="by-book">
 			<div class="cardhead">
-				<h2>By book</h2>
+				<h2>{ lang.T("By book") }</h2>
 				<span class="count-badge">{ i2s(len(books)) }</span>
 			</div>
 			<ul class="bookstats">
 				for _, b := range books {
-					@bookStatRow(prefix, b)
+					@bookStatRow(lang, prefix, b)
 				}
 			</ul>
 		</section>
 	}
 	<section class="card">
-		<h2>Recent sessions</h2>
+		<h2>{ lang.T("Recent sessions") }</h2>
 		if len(recent) == 0 {
-			<p class="muted">No sessions yet. They appear once a device syncs.</p>
+			<p class="muted">{ lang.T("No sessions yet. They appear once a device syncs.") }</p>
 		} else {
 			<table>
-				<tr><th>When</th><th>Work</th><th>Device</th><th>Duration</th><th>Progress</th></tr>
+				<tr><th>{ lang.T("When") }</th><th>{ lang.T("Work") }</th><th>{ lang.T("Device") }</th><th>{ lang.T("Duration") }</th><th>{ lang.T("Progress") }</th></tr>
 				for _, s := range recent {
 					<tr>
 						<td>{ s.When }</td>
@@ -138,11 +138,11 @@ templ insightsBody(
 // headlineTotal is the one number the page is about, said once and
 // said large: how long this reader spent reading over the span they
 // asked about.
-templ headlineTotal(sum SummaryData) {
+templ headlineTotal(lang Lang, sum SummaryData) {
 	<section class="card headline-total">
-		<p class="headline-label"><span class="headline-icon">@uiIcon("Minutes")</span> Time spent reading</p>
-		<p class="headline-value">{ readingMinutes(sum.ActiveMinutes) }</p>
-		<p class="headline-caption">{ spanCaption(sum.Span) }</p>
+		<p class="headline-label"><span class="headline-icon">@uiIcon("Minutes")</span> { lang.T("Time spent reading") }</p>
+		<p class="headline-value">{ readingMinutes(lang, sum.ActiveMinutes) }</p>
+		<p class="headline-caption">{ spanCaption(lang, sum.Span) }</p>
 	</section>
 }
 
@@ -152,20 +152,20 @@ templ headlineTotal(sum SummaryData) {
 // each is a URL that means what it says and can be bookmarked, and
 // there is no script and no inline style between the reader and the
 // other view.
-templ chartTabs(sum SummaryData) {
-	<nav class="charttabs" aria-label="Chart view">
+templ chartTabs(lang Lang, sum SummaryData) {
+	<nav class="charttabs" aria-label={ lang.T("Chart view") }>
 		if sum.Chart == chartCalendar {
-			<a href={ chartHref(sum.Span, chartBars) }>Bars</a>
-			<span aria-current="true">Calendar</span>
+			<a href={ chartHref(sum.Span, chartBars) }>{ lang.T("Bars") }</a>
+			<span aria-current="true">{ lang.T("Calendar") }</span>
 		} else {
-			<span aria-current="true">Bars</span>
-			<a href={ chartHref(sum.Span, chartCalendar) }>Calendar</a>
+			<span aria-current="true">{ lang.T("Bars") }</span>
+			<a href={ chartHref(sum.Span, chartCalendar) }>{ lang.T("Calendar") }</a>
 		}
 	</nav>
 }
 
 // bookStatRow is one book's share of the span.
-templ bookStatRow(prefix string, b BookStatRow) {
+templ bookStatRow(lang Lang, prefix string, b BookStatRow) {
 	<li class="bookstat">
 		<div class="bookstat-what">
 			<a class="bookstat-title" href={ prefix + "works/" + b.WorkID }>{ b.Title }</a>
@@ -173,11 +173,14 @@ templ bookStatRow(prefix string, b BookStatRow) {
 				<span class="bookstat-author">{ b.Author }</span>
 			}
 			if b.Finished {
-				<span class="bookstat-state finished">@uiIcon("Finished") Finished</span>
+				<span class="bookstat-state finished">
+					@uiIcon("Finished")
+					<span>{ lang.T("Finished") }</span>
+				</span>
 			} else if b.Progression > 0 {
 				<span class="bookstat-state">
-					<span class="bookstat-track" role="progressbar" aria-label={ pct(b.Progression) + " read" } aria-valuemin="0" aria-valuemax="100" aria-valuenow={ pctNum(b.Progression) }><span class={ "bookstat-fill " + pctClass(b.Progression) }></span></span>
-					{ pct(b.Progression) + " through" }
+					<span class="bookstat-track" role="progressbar" aria-label={ lang.T("%s read", pct(b.Progression)) } aria-valuemin="0" aria-valuemax="100" aria-valuenow={ pctNum(b.Progression) }><span class={ "bookstat-fill " + pctClass(b.Progression) }></span></span>
+					{ lang.T("%s through", pct(b.Progression)) }
 				</span>
 			}
 		</div>
@@ -199,21 +202,21 @@ templ bookStatRow(prefix string, b BookStatRow) {
 // control a reader touches rarely and deliberately. It submits itself
 // where there is scripting (static/ui.js) and shows its button where
 // there is not, like every other picker here.
-templ spanPicker(current insights.Span) {
+templ spanPicker(lang Lang, current insights.Span) {
 	// No action: insights is the only page this draws on, and a
 	// form without one submits to wherever it already is.
 	<form class="spanpick" method="get">
-		<label class="visually-hidden" for="span-pick">How far back</label>
+		<label class="visually-hidden" for="span-pick">{ lang.T("How far back") }</label>
 		<select id="span-pick" name="span">
 			for _, s := range insights.Spans {
 				if s == current {
-					<option value={ string(s) } selected>{ s.Label() }</option>
+					<option value={ string(s) } selected>{ lang.T(s.Label()) }</option>
 				} else {
-					<option value={ string(s) }>{ s.Label() }</option>
+					<option value={ string(s) }>{ lang.T(s.Label()) }</option>
 				}
 			}
 		</select>
-		<noscript><button type="submit">Show</button></noscript>
+		<noscript><button type="submit">{ lang.T("Show") }</button></noscript>
 	</form>
 }
 
@@ -225,8 +228,8 @@ templ spanPicker(current insights.Span) {
 // turns the axis into a smear; captioning every fifth lands on a
 // different weekday each time the span changes. Wider buckets are few
 // enough to name one for one.
-templ dayBars(days []DayCell, bucket insights.Bucket) {
-	{{ chart := layOutBars(days, bucket) }}
+templ dayBars(lang Lang, days []DayCell, bucket insights.Bucket) {
+	{{ chart := layOutBars(lang, days, bucket) }}
 	<div class={ "daybars bars-" + string(bucket) } role="img" aria-label={ chart.Label }>
 		for _, b := range chart.Bars {
 			<div class="daybar" title={ b.Title }>
@@ -256,8 +259,8 @@ templ dayBars(days []DayCell, bucket insights.Bucket) {
 //
 // Each month label sits in the column it names, so the two stay
 // together whatever the browser does with the widths.
-templ readingHeatmap(days []DayCell) {
-	{{ grid := layOutHeatmap(days) }}
+templ readingHeatmap(lang Lang, days []DayCell) {
+	{{ grid := layOutHeatmap(lang, days) }}
 	<div class="heatwrap" data-scroll-end="1">
 		<div class="heatmap" role="img" aria-label={ grid.Label }>
 			for _, wk := range grid.Weeks {

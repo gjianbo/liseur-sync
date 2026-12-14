@@ -13,6 +13,16 @@ import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import { classifySwipe } from "../static/reader-place.js";
 
+// The page fills %s / %d through liseurT; a harness has no page, so
+// this stands in with the same substitution and answers in the English
+// key. A plain identity function would hide a wrong argument count.
+function translate(key, ...args) {
+  let i = 0;
+  return String(key).replace(/%%|%[sd]/g, (m) =>
+    m === "%%" ? "%" : i < args.length ? String(args[i++]) : m);
+}
+
+
 const source = readFileSync(new URL("../static/reader-app.js", import.meta.url), "utf8");
 const slice = (from, to) => {
   const start = source.indexOf(from);
@@ -36,6 +46,7 @@ class Target {
 
 function context(extra = {}) {
   const ctx = createContext({
+    t: translate,
     classifySwipe, TAP_SLOP_PX, console, URL, Date,
     performance: { now: () => 0 },
     setTimeout: () => 1,

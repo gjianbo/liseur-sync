@@ -108,7 +108,7 @@ templ entityBooksBody(prefix string, lang Lang, csrf string, v EntityBooksView) 
 		} else {
 			<table>
 				<thead>
-					<tr><th scope="col">{ lang.T("Title") }</th><th scope="col">{ lang.T("Added") }</th></tr>
+					<tr><th scope="col">{ lang.T("Title") }</th><th scope="col">{ lang.T("Date added") }</th></tr>
 				</thead>
 				for _, b := range v.Books {
 					<tr>
@@ -119,7 +119,7 @@ templ entityBooksBody(prefix string, lang Lang, csrf string, v EntityBooksView) 
 			</table>
 		}
 		if v.NextURL != "" {
-			<p><a rel="next" href={ prefix + v.NextURL }>Next page</a></p>
+			<p><a rel="next" href={ prefix + v.NextURL }>{ lang.T("Next page") }</a></p>
 		}
 	</section>
 	<p>

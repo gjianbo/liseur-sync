@@ -7,6 +7,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 
+// The page fills %s / %d through liseurT; a harness has no page, so
+// this stands in with the same substitution and answers in the English
+// key. A plain identity function would hide a wrong argument count.
+function translate(key, ...args) {
+  let i = 0;
+  return String(key).replace(/%%|%[sd]/g, (m) =>
+    m === "%%" ? "%" : i < args.length ? String(args[i++]) : m);
+}
+
+
 const source = readFileSync(new URL("../static/reader-app.js", import.meta.url), "utf8");
 
 function reader({
@@ -14,6 +24,7 @@ function reader({
   audioDriven = false,
 } = {}) {
   const context = createContext({
+    t: translate,
     readingChoice,
     audioInfo: mapping ? { mapping } : null,
     audioSyncLocator: fromAudio,

@@ -49,7 +49,9 @@ test("offline shell contains no personalized placeholders", async () => {
   assert.match(shell, /\.\.\/library/);
 });
 
-async function workerHarness(root = "/sync/ui/offline/", revision = "new") {
+async function workerHarness({ fetch: network = async () => { throw new Error("offline"); }, batchFails = false } = {}) {
+  const root = "/sync/ui/offline/";
+  const revision = "new";
   const listeners = new Map();
   const stores = new Map();
   const deleted = [];
@@ -57,11 +59,20 @@ async function workerHarness(root = "/sync/ui/offline/", revision = "new") {
   const current = prefix + revision;
   let installation = [];
   let claimed = false;
+  const individuallyAdded = [];
   const cacheFor = name => {
     if (!stores.has(name)) stores.set(name, new Map());
     return {
       match: async request => stores.get(name).get(request.url || request)?.clone(),
-      addAll: async requests => { installation = requests; },
+      addAll: async requests => {
+        installation = requests;
+        if (batchFails) throw new Error("an asset is unreachable");
+      },
+      add: async request => {
+        individuallyAdded.push(request);
+        if (request.url.endsWith("shell.html?lang=zh-Hans")) throw new Error("Chinese shelf unavailable");
+        stores.get(name).set(request.url, new Response("cached"));
+      },
     };
   };
   runInNewContext((await readFile(asset("sw.js"), "utf8"))
@@ -77,9 +88,10 @@ async function workerHarness(root = "/sync/ui/offline/", revision = "new") {
       delete: async name => { deleted.push(name); return stores.delete(name); },
     },
     URL, Request, Response, Headers, crypto: webcrypto, Uint8Array, btoa,
+    fetch: network,
   });
   return {
-    stores, deleted, prefix, current,
+    stores, deleted, prefix, current, individuallyAdded,
     get installation() { return installation; },
     get claimed() { return claimed; },
     put(name, path, response) {
@@ -110,7 +122,40 @@ test("worker installs fresh assets without forcing an active reader to upgrade",
     assert.equal(request.cache, "reload");
     assert.ok(new URL(request.url).pathname.startsWith("/sync/ui/offline/"));
   }
+  for (const path of ["shell.html", "read/"]) {
+    for (const lang of ["en", "zh-Hans"]) {
+      assert(worker.installation.some(req => req.url.endsWith(path + "?lang=" + lang)));
+    }
+  }
   assert.equal(worker.claimed, false);
+});
+
+test("a failed batch install keeps the assets that can be cached", async () => {
+  const worker = await workerHarness({ batchFails: true });
+  await worker.lifecycle("install");
+  assert.equal(worker.individuallyAdded.length, worker.installation.length);
+  const paths = [...worker.stores.get(worker.current).keys()];
+  assert(paths.some(path => path.endsWith("/shell.html?lang=en")));
+  assert(!paths.some(path => path.endsWith("/shell.html?lang=zh-Hans")));
+  assert(paths.some(path => path.endsWith("/read/?lang=zh-Hans")));
+});
+
+test("a missing language consults the server before returning an offline fallback", async () => {
+  const base = "/sync/ui/offline/";
+  let reachable = true;
+  const attempts = [];
+  const worker = await workerHarness({ fetch: async request => {
+    attempts.push(new URL(request.url).searchParams.get("lang"));
+    if (!reachable) throw new Error("offline");
+    return new Response("简体中文");
+  } });
+  worker.put(worker.current, base + "shell.html?lang=en", new Response("English"));
+  assert.equal(await (await worker.fetch(base)).text(), "English");
+  assert.deepEqual(attempts, [], "a normal cached navigation makes no network request");
+  assert.equal(await (await worker.fetch(base + "?lang=zh-Hans")).text(), "简体中文");
+  assert.deepEqual(attempts, ["zh-Hans"]);
+  reachable = false;
+  assert.equal(await (await worker.fetch(base + "?lang=zh-Hans")).text(), "English");
 });
 
 test("worker activation cleans only older generations of its deployment", async () => {
@@ -134,7 +179,7 @@ test("worker serves reader and modules from the same generation with fresh CSP n
       "Content-Length": "123",
     },
   });
-  worker.put(worker.current, path, response);
+  worker.put(worker.current, path + "?lang=en", response);
   worker.put(worker.prefix + "old", "/sync/ui/offline/assets/reader-app.js", new Response("old"));
   worker.put(worker.current, "/sync/ui/offline/assets/reader-app.js", new Response("current"));
   const first = await worker.fetch(path + "?book=one");
@@ -145,6 +190,46 @@ test("worker serves reader and modules from the same generation with fresh CSP n
   assert.notEqual(first.headers.get("Content-Security-Policy"), second.headers.get("Content-Security-Policy"));
   assert.equal(first.headers.get("Content-Length"), null);
   assert.equal(await (await worker.fetch("/sync/ui/offline/assets/reader-app.js", "cors")).text(), "current");
+});
+
+test("worker selects the language without varying the reader by its book query", async () => {
+  const worker = await workerHarness();
+  const base = "/sync/ui/offline/";
+  worker.put(worker.current, base + "shell.html?lang=en", new Response("English"));
+  worker.put(worker.current, base + "shell.html?lang=zh-Hans", new Response("简体中文"));
+  worker.put(worker.current, base + "read/?lang=zh-Hans", new Response('<html lang="zh-Hans">', {
+    headers: { "Content-Security-Policy": "script-src 'nonce-original'" },
+  }));
+  assert.equal(await (await worker.fetch(base)).text(), "English");
+  assert.equal(await (await worker.fetch(base + "?lang=zh-Hans")).text(), "简体中文");
+  assert.match(await (await worker.fetch(base + "read/?book=one&lang=zh-Hans")).text(), /<html lang="zh-Hans">/);
+  assert.match(await (await worker.fetch(base + "read/")).text(), /<html lang="zh-Hans">/,
+    "a partial install can still serve the other language");
+});
+
+test("a controlled document follows the latest choice and keeps its reader URL", async () => {
+  const source = await readFile(new URL("../static/offline-locale.js", import.meta.url), "utf8");
+  const choose = (cookie, languages, pageLang, url, controller = {}) => {
+    let replacement;
+    runInNewContext(source, {
+      URL,
+      navigator: { languages, serviceWorker: { controller } },
+      document: { cookie, documentElement: { lang: pageLang } },
+      location: { href: "https://reader.example/sync/ui/offline/" + url,
+        replace: next => { replacement = new URL(next); } },
+    });
+    return replacement;
+  };
+  const zh = choose("liseur_ui=dark.grid.lang-zh-Hans", ["en-GB"], "en", "read/?book=a#place");
+  assert.equal(zh.searchParams.get("lang"), "zh-Hans");
+  assert.equal(zh.searchParams.get("book"), "a");
+  assert.equal(zh.hash, "#place");
+  assert.equal(choose("liseur_ui=lang-en", ["zh-TW"], "zh-Hans", "?lang=zh-Hans").search, "?lang=en");
+  assert.equal(choose("liseur_ui=dark", ["fr", "zh-TW", "en"], "en", "").search, "?lang=zh-Hans");
+  assert.equal(choose("liseur_ui=lang-zh-Hans", ["en"], "en", "?lang=zh-Hans"), undefined,
+    "a partial cache must not send the page into a reload loop");
+  assert.equal(choose("liseur_ui=lang-zh-Hans", ["en"], "en", "", null), undefined,
+    "an uncontrolled page accepts the server's language");
 });
 
 test("worker leaves API, account bootstrap, unrelated navigation and mutations alone", async () => {

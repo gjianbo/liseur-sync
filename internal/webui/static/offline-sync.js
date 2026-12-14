@@ -6,6 +6,12 @@ import {
   removeOfflineOutbox, reconcileOfflineBook, replaceOfflineOutboxPayload,
 } from "./offline-storage.js";
 
+import "./i18n.js";
+
+// The test harness evaluates these modules without running the import,
+// so the fallback has to stand on its own: it answers in English.
+const t = globalThis.liseurT ?? ((key) => key);
+
 /**
  * Verdicts that are permanent but that the reader could still answer.
  *
@@ -82,7 +88,7 @@ export async function drainOfflineOutbox(context, request, { keepalive = false }
         responseCurrent: () => true,
         accepted: done,
         refused: (_, code) => spent(code)
-          ? drop(code) : failed("failed", code || "session rejected"),
+          ? drop(code) : failed("failed", code || t("session rejected")),
         deferred: (status, code) => failed(
           "pending", code || `HTTP ${status || "unknown"}`,
         ),
@@ -116,7 +122,7 @@ export async function drainOfflineOutbox(context, request, { keepalive = false }
         if (replaced) continue;
       }
       if (spent(body?.code)) await drop(body.code);
-      else if (response.status === 409) await failed("conflict", "revision conflict", body?.server);
+      else if (response.status === 409) await failed("conflict", t("revision conflict"), body?.server);
       else if ([400, 403, 404, 413, 422].includes(response.status))
         await failed("failed", body?.error || `HTTP ${response.status}`);
       else await failed("pending", body?.error || `HTTP ${response.status}`);
@@ -125,7 +131,7 @@ export async function drainOfflineOutbox(context, request, { keepalive = false }
     const result = body?.results?.find(value => (annotation ? value.id : value.op_id) ===
       (annotation ? record.annotationID : record.id));
     if (!result) {
-      await failed("pending", "missing acknowledgement");
+      await failed("pending", t("missing acknowledgement"));
       continue;
     }
     if (["applied", "duplicate"].includes(result.status)) {
@@ -142,11 +148,11 @@ export async function drainOfflineOutbox(context, request, { keepalive = false }
       // queue does not do, so the reader is told instead of being told
       // nothing.
       await failed("conflict", annotation
-        ? (result.reason || "revision conflict")
-        : (result.reason || "this position id is already used by a different position"),
+        ? (result.reason || t("revision conflict"))
+        : (result.reason || t("this position id is already used by a different position")),
       result.server || result);
     } else await failed(result.status === "invalid" ? "failed" : "pending",
-      result.reason || "change not acknowledged", result);
+      result.reason || t("change not acknowledged"), result);
   }
 }
 
@@ -231,15 +237,15 @@ export function offlineSync({ context, base, onChange = () => {}, onStatus = () 
   const auth = readerAuth({ apiBase: base, tokenURL: base + "ui/reader/token",
     csrf: () => csrf, onExhausted: () => {} });
   const authorize = async identity => {
-    if (coordinator.stopped()) throw new Error("Offline synchronization stopped.");
+    if (coordinator.stopped()) throw new Error(t("Offline synchronization stopped."));
     await assertOfflineContext(context);
     if (identity.account !== context.account || identity.device !== context.deviceID)
-      throw new Error("Sign in on the original account and device to sync offline changes.");
+      throw new Error(t("Sign in on the original account and device to sync offline changes."));
   };
   const request = async (path, options) => {
     const response = await auth.request(path, { ...options, authorize });
     await authorize(auth.responseIdentity(response));
-    if (!auth.responseCurrent(response)) throw new Error("The reading credential changed.");
+    if (!auth.responseCurrent(response)) throw new Error(t("The reading credential changed."));
     return response;
   };
   const run = async () => {
@@ -250,12 +256,12 @@ export function offlineSync({ context, base, onChange = () => {}, onStatus = () 
       cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(30000),
     });
     if (!response.ok || response.redirected)
-      throw new Error("Sign in again to sync offline changes.");
+      throw new Error(t("Sign in again to sync offline changes."));
     const account = await response.json();
     if (coordinator.stopped()) return false;
-    if (account.account !== context.account) throw new Error("Sign in as the account that saved these books.");
+    if (account.account !== context.account) throw new Error(t("Sign in as the account that saved these books."));
     if (typeof account.csrf !== "string" || !account.csrf)
-      throw new Error("Sign in again to sync offline changes.");
+      throw new Error(t("Sign in again to sync offline changes."));
     csrf = account.csrf;
     auth.resume();
     await authorize(await auth.acquire());
@@ -271,12 +277,12 @@ export function offlineSync({ context, base, onChange = () => {}, onStatus = () 
     // book, so nothing is filtered by book here.
     await onStuck(pending.filter(record => record.state !== "pending" &&
       reportable(record) && record.deviceID === context.deviceID));
-    onStatus(waiting.length ? `${waiting.length} offline change(s) waiting to sync.` : "");
+    onStatus(waiting.length ? t("%s offline change(s) waiting to sync.", waiting.length) : "");
     return waiting.some(record => record.deviceID === context.deviceID);
   };
   const coordinator = syncCoordinator({
     lock: outboxLock(context), run, onStatus, partition: context.partition,
-    waiting: "Offline changes are waiting to sync.",
+    waiting: t("Offline changes are waiting to sync."),
   });
   return { trigger: coordinator.trigger, stop() { coordinator.stop(); auth.stop(); } };
 }
@@ -328,7 +334,7 @@ export function readingSync({
   };
   const coordinator = syncCoordinator({
     lock: outboxLock(context), run, onStatus, partition: context.partition,
-    waiting: "Reading changes are waiting to sync.",
+    waiting: t("Reading changes are waiting to sync."),
   });
   return {
     ...coordinator,

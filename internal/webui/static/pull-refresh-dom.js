@@ -1,3 +1,7 @@
+import "./i18n.js";
+
+const t = globalThis.liseurT ?? ((key) => key);
+
 // The thin layer between real touch events and `pull-refresh.js`.
 //
 // Everything here is a browser fact rather than a decision: which
@@ -64,10 +68,10 @@ export function pullIndicator(element, win = window) {
     // spinner is visible, and a live region repeating it on every pull
     // is noise. Only what happened is worth saying.
     element.textContent = state === "failed"
-      ? "Could not refresh."
+      ? t("Could not refresh.")
       : state === "partial"
-        ? "Refreshed. Offline changes are still waiting."
-        : state === "done" ? "Refreshed." : "";
+        ? t("Refreshed. Offline changes are still waiting.")
+        : state === "done" ? t("Refreshed.") : "";
   };
   return {
     paint,

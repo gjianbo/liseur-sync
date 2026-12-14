@@ -10,17 +10,17 @@ import (
 // spotifyCallbackBouncePage performs a same-origin navigation so the
 // browser attaches the SameSite=Strict session cookie after Spotify's
 // cross-site OAuth redirect.
-templ spotifyCallbackBouncePage(dest string) {
+templ spotifyCallbackBouncePage(lang Lang, dest string) {
 	<!DOCTYPE html>
-	<html lang="en">
+	<html lang={ string(lang) }>
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
 			<meta http-equiv="refresh" content={ "0;url=" + dest }/>
-			<title>Finishing Spotify sign-in…</title>
+			<title>{ lang.T("Finishing Spotify sign-in…") }</title>
 		</head>
 		<body>
-			<p>Finishing Spotify sign-in… <a href={ templ.SafeURL(dest) }>Continue</a></p>
+			<p>{ lang.T("Finishing Spotify sign-in…") }<a href={ templ.SafeURL(dest) }>{ lang.T("Continue") }</a></p>
 		</body>
 	</html>
 }
@@ -31,36 +31,33 @@ templ spotifyIcon() {
 
 // settingsSpotifyCard renders the per-user Spotify connection section
 // on the Profile settings page.
-templ settingsSpotifyCard(prefix string, csrf string, callback, lastSync string, connected bool) {
+templ settingsSpotifyCard(prefix string, lang Lang, csrf string, callback, lastSync string, connected bool) {
 	<section class="card settings-card" id="spotify-settings">
-		<h2 class="spotify-heading">@spotifyIcon() Spotify audiobooks</h2>
+		<h2 class="spotify-heading">@spotifyIcon()
+			{ lang.T("Spotify audiobooks") }
+		</h2>
 		if connected {
-			<p class="muted">
-				Your Spotify account is connected. <a href={ prefix+"spotify" }>View linked books</a> or open an EPUB in your library
-				to link an audiobook. Active books sync hourly. Disconnecting removes links and corrections.
-			</p>
+			<p class="muted">{ lang.T("Your Spotify account is connected.") }<a href={ prefix+"spotify" }>{ lang.T("View linked books") }</a>{ lang.T("or open an EPUB in your library to link an audiobook. Active books sync hourly. Disconnecting removes links and corrections.") }</p>
 			if len(lastSync) >= 16 {
-				<p class="muted">Last sync { spotifyChecked(lastSync) } UTC</p>
+				<p class="muted">{ lang.T("Last sync %s UTC", spotifyChecked(lastSync)) }</p>
 			}
 			<div class="spotify-actions">
 				<form method="post" action={ prefix + "spotify/sync" }>
 					<input type="hidden" name="csrf" value={ csrf }/>
-					<button class="btn">Sync active books now</button>
+					<button class="btn">{ lang.T("Sync active books now") }</button>
 				</form>
-				<form method="post" hx-confirm="Disconnect Spotify? All audiobook links and alignment corrections will be deleted." action={ prefix + "spotify/disconnect" }>
+				<form method="post" hx-confirm={ lang.T("Disconnect Spotify? All audiobook links and alignment corrections will be deleted.") } action={ prefix + "spotify/disconnect" }>
 					<input type="hidden" name="csrf" value={ csrf }/>
-					<button type="submit" class="btn danger">Disconnect Spotify</button>
+					<button type="submit" class="btn danger">{ lang.T("Disconnect Spotify") }</button>
 				</form>
 			</div>
 		} else {
-			<p class="muted">
-				Use the server default or register a Web API app in the <a href="https://developer.spotify.com/dashboard">Spotify dashboard</a>. Add <code>{ callback }</code> as a redirect URI.
-			</p>
+			<p class="muted">{ lang.T("Use the server default or register a Web API app in the") }<a href="https://developer.spotify.com/dashboard">{ lang.T("Spotify dashboard") }</a>{ lang.T(". Add") }<code>{ callback }</code>{ lang.T("as a redirect URI.") }</p>
 			<form method="post" action={ prefix + "spotify/connect" }>
 				<input type="hidden" name="csrf" value={ csrf }/>
 				<input type="hidden" name="return_to" value="/ui/settings"/>
-				<label>Personal client ID (optional)<input name="client_id" maxlength="32"/></label>
-				<button type="submit" class="btn primary">Connect Spotify</button>
+				<label>{ lang.T("Personal client ID (optional)") }<input name="client_id" maxlength="32"/></label>
+				<button type="submit" class="btn primary">{ lang.T("Connect Spotify") }</button>
 			</form>
 		}
 	</section>
@@ -68,37 +65,33 @@ templ settingsSpotifyCard(prefix string, csrf string, callback, lastSync string,
 
 // bookSpotifyCard renders the inline Spotify audiobook card on a book's
 // details page.
-templ bookSpotifyCard(prefix string, csrf string, v BookSpotifyView) {
+templ bookSpotifyCard(prefix string, lang Lang, csrf string, v BookSpotifyView) {
 	<section class="card book-listen" tabindex="-1" id="spotify-card">
-		<span class="spotify-busy muted" role="status">Updating Spotify…</span>
+		<span class="spotify-busy muted" role="status">{ lang.T("Updating Spotify…") }</span>
 		<h2>@spotifyIcon() Spotify</h2>
 		if v.Notice != "" {
-			<p class="ok" role="status">{ v.Notice }</p>
+			<p class="ok" role="status">{ lang.Error(v.Notice) }</p>
 		}
 		if v.ErrMsg != "" && (!v.Searched || v.NeedReconnect || v.Link != nil) {
-			<p class="error" role="alert">{ v.ErrMsg }</p>
+			<p class="error" role="alert">{ lang.Error(v.ErrMsg) }</p>
 		}
 		if !v.Connected || v.NeedReconnect {
 			if !v.Connected {
-				<p class="muted">
-					Connect Spotify to pull your listening position into this ebook.
-				</p>
+				<p class="muted">{ lang.T("Connect Spotify to pull your listening position into this ebook.") }</p>
 			}
 			<form method="post" action={ prefix + "spotify/connect" }>
 				<input type="hidden" name="csrf" value={ csrf }/>
 				<input type="hidden" name="return_to" value={ "/ui/books/" + v.BookID }/>
 				<button type="submit" class="btn primary">
 					if v.NeedReconnect {
-						Reconnect Spotify
+						{ lang.T("Reconnect Spotify") }
 					} else {
-						Connect Spotify
+						{ lang.T("Connect Spotify") }
 					}
 				</button>
 			</form>
 		} else if v.Link == nil {
-			<p class="muted">
-				Choose the audiobook edition you listen to.
-			</p>
+			<p class="muted">{ lang.T("Choose the audiobook edition you listen to.") }</p>
 			<form
 				method="post"
 				action={ prefix + "books/" + v.BookID + "/spotify/search" }
@@ -110,18 +103,18 @@ templ bookSpotifyCard(prefix string, csrf string, v BookSpotifyView) {
 				hx-indicator="#spotify-searching"
 				class="spotify-search-form"
 				role="search"
-				aria-label="Spotify audiobooks"
+				aria-label={ lang.T("Spotify audiobooks") }
 			>
 				<input type="hidden" name="csrf" value={ csrf }/>
-				<input type="search" name="q" aria-label="Search Spotify" placeholder="Title or author" maxlength="256" value={ v.SearchQuery }/>
-				<noscript><button type="submit" class="btn primary">Find on Spotify</button></noscript>
+				<input type="search" name="q" aria-label={ lang.T("Search Spotify") } placeholder={ lang.T("Title or author") } maxlength="256" value={ v.SearchQuery }/>
+				<noscript><button type="submit" class="btn primary">{ lang.T("Find on Spotify") }</button></noscript>
 			</form>
-			<p id="spotify-searching" class="match-search-status htmx-indicator muted" role="status">Searching Spotify…</p>
+			<p id="spotify-searching" class="match-search-status htmx-indicator muted" role="status">{ lang.T("Searching Spotify…") }</p>
 			<div id="spotify-search-results" aria-live="polite">
-				@spotifySearchResults(prefix, csrf, v)
+				@spotifySearchResults(prefix, lang, csrf, v)
 			</div>
 			<details open?={ v.ErrMsg != "" || v.Searched && len(v.SearchResults)==0 }>
-				<summary>Paste a Spotify link</summary>
+				<summary>{ lang.T("Paste a Spotify link") }</summary>
 				<form
 					method="post"
 					action={ prefix + "books/" + v.BookID + "/spotify/link" }
@@ -133,16 +126,16 @@ templ bookSpotifyCard(prefix string, csrf string, v BookSpotifyView) {
 					class="spotify-link-form"
 				>
 					<input type="hidden" name="csrf" value={ csrf }/>
-					<label for="spotify-link-url" class="visually-hidden">Or paste a Spotify audiobook link</label>
+					<label for="spotify-link-url" class="visually-hidden">{ lang.T("Or paste a Spotify audiobook link") }</label>
 					<input
 						type="text"
 						id="spotify-link-url"
 						name="spotify_url"
-						placeholder="Spotify audiobook URL"
+						placeholder={ lang.T("Spotify audiobook URL") }
 						required
 						class="spotify-link-input"
 					/>
-					<button type="submit" class="btn">Link</button>
+					<button type="submit" class="btn">{ lang.T("Link") }</button>
 				</form>
 			</details>
 		} else {
@@ -153,20 +146,20 @@ templ bookSpotifyCard(prefix string, csrf string, v BookSpotifyView) {
 				}
 			</p>
 			if v.Preview == nil {
-				@spotifyControls(prefix, csrf, v)
+				@spotifyControls(prefix, lang, csrf, v)
 			} else {
-				@bookSpotifyPreviewBody(prefix, csrf, v)
+				@bookSpotifyPreviewBody(prefix, lang, csrf, v)
 			}
 		}
 	</section>
 }
 
-templ spotifySearchResults(prefix, csrf string, v BookSpotifyView) {
+templ spotifySearchResults(prefix string, lang Lang, csrf string, v BookSpotifyView) {
 	if v.ErrMsg != "" {
-		<p class="error" role="alert">{ v.ErrMsg }</p>
+		<p class="error" role="alert">{ lang.Error(v.ErrMsg) }</p>
 	} else if v.Searched {
 		if len(v.SearchResults) == 0 {
-			<p class="muted">No Spotify audiobooks matched "{ v.SearchQuery }". Try pasting a link below.</p>
+			<p class="muted">{ lang.T("No Spotify audiobooks matched \"%s\". Try pasting a link below.", v.SearchQuery) }</p>
 		} else {
 			<ul class="spotify-results">
 				for _, ab := range v.SearchResults {
@@ -174,12 +167,12 @@ templ spotifySearchResults(prefix, csrf string, v BookSpotifyView) {
 						<div>
 							<strong>{ ab.Name }</strong>
 							if ab.Saved {
-								<span class="tag">Saved</span>
+								<span class="tag">{ lang.T("Saved") }</span>
 							}
 							if ab.AuthorsText() != "" {
 								<div class="muted">{ ab.AuthorsText() }</div>
 							}
-							{{ description := ab.Description() }}
+							{{ description := spotifyDescription(lang, ab) }}
 							if description != "" || ab.TotalChapters > 0 {
 								<div class="muted spotify-sub">
 									{ description }
@@ -187,7 +180,7 @@ templ spotifySearchResults(prefix, csrf string, v BookSpotifyView) {
 										if description != "" {
 											·
 										}
-										{ plural(ab.TotalChapters, "chapter") }
+										{ lang.Plural(ab.TotalChapters, "chapter") }
 									}
 								</div>
 							}
@@ -203,22 +196,20 @@ templ spotifySearchResults(prefix, csrf string, v BookSpotifyView) {
 						>
 							<input type="hidden" name="csrf" value={ csrf }/>
 							<input type="hidden" name="spotify_url" value={ ab.ID }/>
-							<button type="submit" class="btn" aria-label={ "Link " + ab.Name }>Link</button>
+							<button type="submit" class="btn" aria-label={ lang.T("Link %s", ab.Name) }>{ lang.T("Link") }</button>
 						</form>
 					</li>
 				}
 			</ul>
 		}
 	} else if utf8.RuneCountInString(v.SearchQuery) < 2 {
-		<p class="muted">Enter at least two characters to search Spotify.</p>
+		<p class="muted">{ lang.T("Enter at least two characters to search Spotify.") }</p>
 	}
 }
 
-templ bookSpotifyPreviewBody(prefix string, csrf string, v BookSpotifyView) {
+templ bookSpotifyPreviewBody(prefix string, lang Lang, csrf string, v BookSpotifyView) {
 	if v.Preview.SelectionKind == spotify.SelectionNoProgress {
-		<p class="muted">
-			Spotify shows no listening progress for this audiobook yet. Play part of a chapter in Spotify, pause, and try again.
-		</p>
+		<p class="muted">{ lang.T("Spotify shows no listening progress for this audiobook yet. Play part of a chapter in Spotify, pause, and try again.") }</p>
 		<form
 			method="post"
 			action={ prefix + "books/" + v.BookID + "/spotify/preview" }
@@ -229,27 +220,25 @@ templ bookSpotifyPreviewBody(prefix string, csrf string, v BookSpotifyView) {
 			hx-sync="#spotify-card:drop"
 		>
 			<input type="hidden" name="csrf" value={ csrf }/>
-			<button type="submit" class="btn">Check again</button>
-			<a class="btn" href={ prefix + "books/" + v.BookID + "#spotify-card" }>Cancel</a>
+			<button type="submit" class="btn">{ lang.T("Check again") }</button>
+			<a class="btn" href={ prefix + "books/" + v.BookID + "#spotify-card" }>{ lang.T("Cancel") }</a>
 		</form>
 	} else if v.Preview.AlignError != nil || !hasAnyMappedCandidate(v.Preview) {
 		<p class="error" role="alert">
 			if v.Preview.AlignError != nil {
-				Could not align Spotify's chapters with this ebook's table of contents
+				{ lang.T("Could not align Spotify's chapters with this ebook's table of contents, so your position was left unchanged.") }
 				if reason := spotifyAlignReason(v.Preview.AlignError); reason != "" {
-					{ " (" + reason + ")" }
+					{ " (" + lang.Error(reason) + ")" }
 				}
-				, so your position was left unchanged.
 			} else {
-				The saved Spotify chapter is outside the mapped range of this ebook, so your position was left unchanged.
+				{ lang.T("The saved Spotify chapter is outside the mapped range of this ebook, so your position was left unchanged.") }
 			}
 		</p>
 		if len(v.Preview.Candidates) > 0 {
 			{{ c := v.Preview.Candidates[v.Preview.SelectedIndex].Candidate }}
-			<p class="muted">
-				Spotify is at <strong>{ c.ChapterName }</strong>
+			<p class="muted">{ lang.T("Spotify is at") }<strong>{ c.ChapterName }</strong>
 				if c.ResumePositionMs > 0 {
-					{ " (" + fmtSpotifyMs(c.ResumePositionMs) + " of " + fmtSpotifyMs(c.DurationMs) + ")" }
+					{ lang.T(" (%s of %s)", fmtSpotifyMs(c.ResumePositionMs), fmtSpotifyMs(c.DurationMs)) }
 				}
 				. If this recording covers the whole book, you can estimate your spot proportionally instead.
 			</p>
@@ -269,9 +258,9 @@ templ bookSpotifyPreviewBody(prefix string, csrf string, v BookSpotifyView) {
 					<input type="hidden" name="linear" value="1"/>
 					<label class="spotify-choice" for="spotify-confirm-whole-book">
 						<input type="checkbox" id="spotify-confirm-whole-book" name="confirm_whole_book" value="1" required/>
-						<span>This audiobook covers the whole book</span>
+						<span>{ lang.T("This audiobook covers the whole book") }</span>
 					</label>
-					<button type="submit" class="btn primary">Estimate across whole book</button>
+					<button type="submit" class="btn primary">{ lang.T("Estimate across whole book") }</button>
 				</form>
 			}
 			<form
@@ -284,13 +273,13 @@ templ bookSpotifyPreviewBody(prefix string, csrf string, v BookSpotifyView) {
 				hx-sync="#spotify-card:drop"
 			>
 				<input type="hidden" name="csrf" value={ csrf }/>
-				<button type="submit" class="btn">Check again</button>
-				<a class="btn" href={ prefix + "books/" + v.BookID + "#spotify-card" }>Cancel</a>
+				<button type="submit" class="btn">{ lang.T("Check again") }</button>
+				<a class="btn" href={ prefix + "books/" + v.BookID + "#spotify-card" }>{ lang.T("Cancel") }</a>
 			</form>
 			<form
 				method="post"
 				action={ prefix + "books/" + v.BookID + "/spotify/unlink" }
-				hx-confirm="Unlink this audiobook and delete its alignment corrections?"
+				hx-confirm={ lang.T("Unlink this audiobook and delete its alignment corrections?") }
 				hx-post={ prefix + "books/" + v.BookID + "/spotify/unlink" }
 				hx-target="#spotify-card"
 				hx-swap="outerHTML"
@@ -298,7 +287,7 @@ templ bookSpotifyPreviewBody(prefix string, csrf string, v BookSpotifyView) {
 				hx-sync="#spotify-card:drop"
 			>
 				<input type="hidden" name="csrf" value={ csrf }/>
-				<button type="submit" class="btn danger">Unlink audiobook</button>
+				<button type="submit" class="btn danger">{ lang.T("Unlink audiobook") }</button>
 			</form>
 		</div>
 	} else {
@@ -314,43 +303,39 @@ templ bookSpotifyPreviewBody(prefix string, csrf string, v BookSpotifyView) {
 			<input type="hidden" name="csrf" value={ csrf }/>
 			<input type="hidden" name="preview_token" value={ v.PreviewToken }/>
 			if v.Preview.Linear {
-				<p class="muted spotify-hint">
-					Whole-book estimate (chapters did not align; based on audio time over total duration).
-				</p>
+				<p class="muted spotify-hint">{ lang.T("Whole-book estimate (chapters did not align; based on audio time over total duration).") }</p>
 			}
 			if len(v.Preview.Candidates) == 1 {
 				{{ c := v.Preview.Candidates[0] }}
 				<input type="hidden" name="candidate_index" value="0"/>
 				<div class="spotify-diff">
 					<p class="spotify-diff-line">
-						<strong>Spotify:</strong>
+						<strong>{ lang.T("Spotify:") }</strong>
 						if c.Candidate.AfterCompletedName != "" {
-							{ " Finished " + c.Candidate.AfterCompletedName + " → start of " + c.Candidate.ChapterName }
+							{ lang.T(" Finished %s → start of %s", c.Candidate.AfterCompletedName, c.Candidate.ChapterName) }
 						} else if c.Candidate.Finished {
-							{ " Finished (" + c.Candidate.ChapterName + ")" }
+							{ lang.T(" Finished (%s)", c.Candidate.ChapterName) }
 						} else {
-							{ " " + c.Candidate.ChapterName + " (" + fmtSpotifyMs(c.Candidate.ResumePositionMs) + " of " + fmtSpotifyMs(c.Candidate.DurationMs) + ")" }
+							{ " " + c.Candidate.ChapterName + lang.T(" (%s of %s)", fmtSpotifyMs(c.Candidate.ResumePositionMs), fmtSpotifyMs(c.Candidate.DurationMs)) }
 						}
 					</p>
 					<p class="spotify-diff-target">
-						<strong>This book:</strong>
+						<strong>{ lang.T("This book:") }</strong>
 						if v.CurrentProg != nil {
 							{ " " + pctDelta(*v.CurrentProg) + " → " }
 						} else {
-							{ " Not started → " }
+							{ " " + lang.T("Not started") + " → " }
 						}
 						<strong>{ c.Mapped.EbookChapter + " (" + pctDelta(c.Mapped.Progression) + ")" }</strong>
 					</p>
 					if isBackwardJump(v.CurrentProg, c.Mapped.Progression) {
 						<p class="muted spotify-diff-warn">
-							Note: this moves your place backwards from { pctDelta(*v.CurrentProg) } to { pctDelta(c.Mapped.Progression) }.
+							{ lang.T("Note: this moves your place backwards from %s to %s.", pctDelta(*v.CurrentProg), pctDelta(c.Mapped.Progression)) }
 						</p>
 					}
 				</div>
 			} else {
-				<p class="muted spotify-hint">
-					Spotify has saved positions in more than one chapter. Pick where you want to resume:
-				</p>
+				<p class="muted spotify-hint">{ lang.T("Spotify has saved positions in more than one chapter. Pick where you want to resume:") }</p>
 				{{ defaultIdx := firstMappedIndex(v.Preview) }}
 				<fieldset class="spotify-choices">
 					for i, c := range v.Preview.Candidates {
@@ -364,16 +349,16 @@ templ bookSpotifyPreviewBody(prefix string, csrf string, v BookSpotifyView) {
 							/>
 							<span>
 								<strong>{ c.Candidate.ChapterName }</strong>
-								<span class="muted">{ " (" + fmtSpotifyMs(c.Candidate.ResumePositionMs) + " of " + fmtSpotifyMs(c.Candidate.DurationMs) + ")" }</span>
+								<span class="muted">{ lang.T(" (%s of %s)", fmtSpotifyMs(c.Candidate.ResumePositionMs), fmtSpotifyMs(c.Candidate.DurationMs)) }</span>
 								if c.Mapped != nil && c.MapError == nil {
 									<div class="muted spotify-choice-sub">
 										→ { c.Mapped.EbookChapter } ({ pctDelta(c.Mapped.Progression) })
 										if isBackwardJump(v.CurrentProg, c.Mapped.Progression) {
-											— moves backwards from { pctDelta(*v.CurrentProg) }
+											{ lang.T("— moves backwards from %s", pctDelta(*v.CurrentProg)) }
 										}
 									</div>
 								} else {
-									<div class="muted spotify-choice-sub">Outside mapped range of this ebook</div>
+									<div class="muted spotify-choice-sub">{ lang.T("Outside mapped range of this ebook") }</div>
 								}
 							</span>
 						</label>
@@ -381,15 +366,15 @@ templ bookSpotifyPreviewBody(prefix string, csrf string, v BookSpotifyView) {
 				</fieldset>
 			}
 			<div class="spotify-actions">
-				<button type="submit" name="open_reader" value="1" class="btn primary">Move &amp; Read</button>
-				<button type="submit" name="open_reader" value="0" class="btn">Move only</button>
-				<a class="btn" href={ prefix + "books/" + v.BookID + "#spotify-card" }>Cancel</a>
+				<button type="submit" name="open_reader" value="1" class="btn primary">{ lang.T("Move & Read") }</button>
+				<button type="submit" name="open_reader" value="0" class="btn">{ lang.T("Move only") }</button>
+				<a class="btn" href={ prefix + "books/" + v.BookID + "#spotify-card" }>{ lang.T("Cancel") }</a>
 			</div>
 		</form>
 	}
 }
 
-templ spotifyForm(prefix, csrf string, v BookSpotifyView) {
+templ spotifyForm(prefix string, lang Lang, csrf string, v BookSpotifyView) {
 	<form method="post" class="spotify-actions" action={ prefix + "books/" + v.BookID + "/spotify/action" } hx-post={ prefix + "books/" + v.BookID + "/spotify/action" } hx-target="#spotify-card" hx-swap="outerHTML" hx-disabled-elt="#spotify-card button" hx-sync="#spotify-card:drop">
 		<input type="hidden" name="csrf" value={ csrf }/>
 		<input type="hidden" name="checked" value={ v.Status.Checked }/>
@@ -398,21 +383,21 @@ templ spotifyForm(prefix, csrf string, v BookSpotifyView) {
 	</form>
 }
 
-templ spotifyControls(prefix, csrf string, v BookSpotifyView) {
+templ spotifyControls(prefix string, lang Lang, csrf string, v BookSpotifyView) {
 	{{ st := v.Status }}
 	if v.Fallback != nil {
-		<p><a class="btn primary" href={ v.Fallback.URL }>Open Spotify</a> { v.Fallback.Name } · { fmtSpotifyMs(v.Fallback.Offset) }</p>
-		<p class="muted">Activate a device and retry, or seek to this time.</p>
+		<p><a class="btn primary" href={ v.Fallback.URL }>{ lang.T("Open Spotify") }</a> { v.Fallback.Name } · { fmtSpotifyMs(v.Fallback.Offset) }</p>
+		<p class="muted">{ lang.T("Activate a device and retry, or seek to this time.") }</p>
 	}
 	if st.Problem != "" {
-		<p class="error" role="alert">{ st.Problem }</p>
+		<p class="error" role="alert">{ spotifyProblem(lang, st.Problem) }</p>
 	}
 	{{ reading := st.ReadingPlace() }}
 	{{ ahead := st.Listening != nil && reading != nil && st.Listening.Absolute > reading.Absolute }}
 	{{ aligned := st.Listening != nil && reading != nil && st.Listening.Absolute/1000 == reading.Absolute/1000 }}
 	<div class="spotify-progress">
 		if !aligned {
-			<div class="spotify-position"><strong>EPUB</strong><span>{ pctProgression(st.Reading) }</span></div>
+			<div class="spotify-position"><strong>{ lang.T("EPUB") }</strong><span>{ pctProgression(st.Reading) }</span></div>
 			<div class="bar" aria-hidden="true"><span class={ pctClass(st.Reading) }></span></div>
 			if reading != nil {
 				<div class="muted">≈ { reading.Name } · { fmtSpotifyMs(reading.Offset) }</div>
@@ -423,76 +408,74 @@ templ spotifyControls(prefix, csrf string, v BookSpotifyView) {
 			<div class="spotify-position"><strong>{ st.Listening.Name } · { fmtSpotifyMs(st.Listening.Offset) }</strong><span>{ pctProgression(listened) }</span></div>
 			<div class="bar" aria-hidden="true"><span class={ pctClass(listened) }></span></div>
 			if aligned {
-				<div class="muted">EPUB and audio aligned · { pctProgression(st.Reading) } read</div>
+				<div class="muted">{ lang.T("EPUB and audio aligned · %s read", pctProgression(st.Reading)) }</div>
 			} else {
-				<div class="muted">Listened on Spotify</div>
+				<div class="muted">{ lang.T("Listened on Spotify") }</div>
 			}
 		}
 		if len(st.Checked) >= 16 {
-			<div class="muted spotify-sub">Checked { spotifyChecked(st.Checked) } UTC</div>
+			<div class="muted spotify-sub">{ lang.T("Checked %s UTC", spotifyChecked(st.Checked)) }</div>
 		}
 	</div>
 	if v.Align {
-		<p>Match { pctProgression(st.Reading) } of the EPUB to the same passage in Spotify.</p>
+		<p>{ lang.T("Match %s of the EPUB to the same passage in Spotify.", pctProgression(st.Reading)) }</p>
 		if st.Listening != nil {
-			@spotifyForm(prefix, csrf, v) {
-				<button class="btn primary" name="action" value="align">Use paused position · { fmtSpotifyMs(st.Listening.Offset) }</button>
+			@spotifyForm(prefix, lang, csrf, v) {
+				<button class="btn primary" name="action" value="align">{ lang.T("Use paused position · %s", fmtSpotifyMs(st.Listening.Offset)) }</button>
 			}
 		}
 		<details open?={ st.Listening == nil }>
-			<summary>Choose a chapter and time</summary>
-			@spotifyForm(prefix, csrf, v) {
-				<label>
-					Chapter
-					<select name="chapter" required>
+			<summary>{ lang.T("Choose a chapter and time") }</summary>
+			@spotifyForm(prefix, lang, csrf, v) {
+				<label>{ lang.T("Chapter") }<select name="chapter" required>
 						for _, ch := range st.Chapters {
 							<option value={ ch.ID }>{ ch.Name } · { fmtSpotifyMs(ch.DurationMs) }</option>
 						}
 					</select>
 				</label>
-				<label>Time (m:ss)<input name="time" value="0:00" required pattern="([0-9]+:)?[0-9]+:[0-5][0-9]"/></label>
-				<button class="btn" name="action" value="align">Save alignment</button>
+				<label>{ lang.T("Time (m:ss)") }<input name="time" value="0:00" required pattern="([0-9]+:)?[0-9]+:[0-5][0-9]"/></label>
+				<button class="btn" name="action" value="align">{ lang.T("Save alignment") }</button>
 			}
 		</details>
-		<a class="btn" href={ prefix + "books/" + v.BookID + "#spotify-card" }>Cancel</a>
+		<a class="btn" href={ prefix + "books/" + v.BookID + "#spotify-card" }>{ lang.T("Cancel") }</a>
 	} else {
 		if ahead && !aligned {
-			<p>Audio is ahead. Spotify will resume from your listening position.</p>
+			<p>{ lang.T("Audio is ahead. Spotify will resume from your listening position.") }</p>
 		}
 		<div class="spotify-toolbar">
-			@spotifyForm(prefix, csrf, v) {
-				<button class={ "btn", templ.KV("primary", v.Fallback == nil) } name="action" value="resume">Resume in Spotify</button>
+			@spotifyForm(prefix, lang, csrf, v) {
+				<button class={ "btn", templ.KV("primary", v.Fallback == nil) } name="action" value="resume">{ lang.T("Resume in Spotify") }</button>
 			}
 			<details class="spotify-options">
-				<summary>Options</summary>
-				@spotifyForm(prefix, csrf, v) {
-					<button class="btn" name="action" value="sync">Sync now</button>
-					<button class="btn" name="action" value="check">Align positions</button>
+				<summary>{ lang.T("Options") }</summary>
+				@spotifyForm(prefix, lang, csrf, v) {
+					<button class="btn" name="action" value="sync">{ lang.T("Sync now") }</button>
+					<button class="btn" name="action" value="check">{ lang.T("Align positions") }</button>
 				}
 				if ahead && !aligned {
-					@spotifyForm(prefix, csrf, v) {
-						<button class="btn" name="action" value="resume-reading">Play from EPUB instead</button>
+					@spotifyForm(prefix, lang, csrf, v) {
+						<button class="btn" name="action" value="resume-reading">{ lang.T("Play from EPUB instead") }</button>
 					}
 				}
 				if !aligned && st.Listening != nil && st.AudioToText(st.Listening.Absolute) < st.Reading {
-					@spotifyForm(prefix, csrf, v) {
-						<button class="btn" name="action" value="import">Move reading back to { pct(st.AudioToText(st.Listening.Absolute)) }</button>
+					@spotifyForm(prefix, lang, csrf, v) {
+						<button class="btn" name="action" value="import">{ lang.T("Move reading back to %s", pct(st.AudioToText(st.Listening.Absolute))) }</button>
 					}
 				}
 				if len(st.Anchors) > 0 {
 					<details>
-						<summary>Corrections ({ strconv.Itoa(len(st.Anchors)) })</summary>
+						<summary>{ lang.T("Corrections (%d)", len(st.Anchors)) }</summary>
 						for i, a := range st.Anchors {
-							@spotifyForm(prefix, csrf, v) {
+							@spotifyForm(prefix, lang, csrf, v) {
 								<input type="hidden" name="index" value={ strconv.Itoa(i) }/>
 								<span>{ pct(a.Text) } → { fmtSpotifyMs(a.Audio) }</span>
-								<button class="btn" name="action" value="delete">Remove</button>
+								<button class="btn" name="action" value="delete">{ lang.T("Remove") }</button>
 							}
 						}
-						<form method="post" action={ prefix + "books/" + v.BookID + "/spotify/action" } hx-confirm="Delete all alignment corrections for this book?" hx-post={ prefix + "books/" + v.BookID + "/spotify/action" } hx-target="#spotify-card" hx-swap="outerHTML" hx-disabled-elt="#spotify-card button" hx-sync="#spotify-card:drop">
+						<form method="post" action={ prefix + "books/" + v.BookID + "/spotify/action" } hx-confirm={ lang.T("Delete all alignment corrections for this book?") } hx-post={ prefix + "books/" + v.BookID + "/spotify/action" } hx-target="#spotify-card" hx-swap="outerHTML" hx-disabled-elt="#spotify-card button" hx-sync="#spotify-card:drop">
 							<input type="hidden" name="csrf" value={ csrf }/>
 							<input type="hidden" name="checked" value={ st.Checked }/>
-							<button name="action" class="btn danger" value="reset">Reset alignment</button>
+							<button name="action" class="btn danger" value="reset">{ lang.T("Reset alignment") }</button>
 						</form>
 					</details>
 				}
@@ -507,12 +490,12 @@ templ spotifyControls(prefix, csrf string, v BookSpotifyView) {
 						hx-sync="#spotify-card:drop"
 					>
 						<input type="hidden" name="csrf" value={ csrf }/>
-						<button type="submit" class="btn">Preview EPUB position from audio</button>
+						<button type="submit" class="btn">{ lang.T("Preview EPUB position from audio") }</button>
 					</form>
 					<form
 						method="post"
 						action={ prefix + "books/" + v.BookID + "/spotify/unlink" }
-						hx-confirm="Unlink this audiobook and delete its alignment corrections?"
+						hx-confirm={ lang.T("Unlink this audiobook and delete its alignment corrections?") }
 						hx-post={ prefix + "books/" + v.BookID + "/spotify/unlink" }
 						hx-target="#spotify-card"
 						hx-swap="outerHTML"
@@ -520,7 +503,7 @@ templ spotifyControls(prefix, csrf string, v BookSpotifyView) {
 						hx-sync="#spotify-card:drop"
 					>
 						<input type="hidden" name="csrf" value={ csrf }/>
-						<button type="submit" class="btn danger">Unlink audiobook</button>
+						<button type="submit" class="btn danger">{ lang.T("Unlink audiobook") }</button>
 					</form>
 				</div>
 			</details>

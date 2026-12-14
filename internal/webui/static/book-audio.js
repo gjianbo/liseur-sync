@@ -20,6 +20,15 @@ import {
   setActiveAccount, storagePartition,
 } from "./offline-storage.js";
 
+// i18n.js is a plain script the page also loads directly: importing it
+// here keeps the module graph self-contained, and it degrades to the
+// English key where there is no document.
+import "./i18n.js";
+
+// The test harness evaluates these modules without running the import,
+// so the fallback has to stand on its own: it answers in English.
+const t = globalThis.liseurT ?? ((key) => key);
+
 // coverageOf is what a position mapped from this recording reports about
 // it (ADR-0066). A partial recording keeps its 0.998 cap, and the
 // server's completion threshold is 0.97 — below that cap — so coverage
@@ -118,7 +127,7 @@ function player(section) {
     apiBase: section.dataset.apiBase,
     tokenURL: section.dataset.tokenUrl,
     csrf: section.dataset.csrf,
-    onExhausted: () => say("Your session expired. Reload the page to keep saving your place."),
+    onExhausted: () => say(t("Your session expired. Reload the page to keep saving your place.")),
   });
   const api = (path, options) => auth.request(path, options);
   const path = (rest) => "v1/books/" + encodeURIComponent(bookID) + rest;
@@ -177,7 +186,7 @@ function player(section) {
         method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
       }),
     ]);
-    if (!infoResp.ok) throw new Error("this audiobook cannot be played right now");
+    if (!infoResp.ok) throw new Error(t("this audiobook cannot be played right now"));
     const info = await infoResp.json();
     if (workResp.ok) workID = (await workResp.json()).work_id || null;
     if (Number.isFinite(info.progression)) fraction = info.progression;
@@ -192,12 +201,12 @@ function player(section) {
       info = await prepare();
     } catch (err) {
       prepared = null;
-      say(err.message || "This audiobook could not be prepared.");
+      say(err.message || t("This audiobook could not be prepared."));
       return;
     }
     if (!positioned && Number.isFinite(info.audio_time) && info.audio_time > 1) {
       audio.currentTime = info.audio_time;
-      say("Resumed where you left off, at " + clock(info.audio_time) + ".");
+      say(t("Resumed where you left off, at %s.", clock(info.audio_time)));
     }
     positioned = true;
   };
@@ -363,7 +372,7 @@ function player(section) {
     } else {
       await prepare().catch((err) => {
         prepared = null;
-        say(err.message || "This audiobook could not be prepared.");
+        say(err.message || t("This audiobook could not be prepared."));
       });
     }
     if (!workID || audio.paused) return;
@@ -450,7 +459,7 @@ function player(section) {
   const showPlaying = (playing) => {
     if (!playButton) return;
     playButton.dataset.playing = String(playing);
-    playButton.setAttribute("aria-label", playing ? "Pause audiobook" : "Play audiobook");
+    playButton.setAttribute("aria-label", playing ? t("Pause audiobook") : t("Play audiobook"));
   };
   audio.addEventListener("play", () => showPlaying(true));
   audio.addEventListener("pause", () => showPlaying(false));
@@ -478,7 +487,7 @@ function player(section) {
       seek.value = String(Math.min(dur, cur));
     }
     const i = chapterAt(starts, cur);
-    if (chapterLabel) chapterLabel.textContent = chapters[Math.max(0, i)]?.title || section.dataset.title || "Audiobook";
+    if (chapterLabel) chapterLabel.textContent = chapters[Math.max(0, i)]?.title || section.dataset.title || t("Audiobook");
     if (chapterSelect && i >= 0 && chapterSelect.selectedIndex !== i) chapterSelect.selectedIndex = i;
   };
   for (const ev of ["timeupdate", "durationchange", "loadedmetadata", "seeked"]) audio.addEventListener(ev, timeline);
@@ -544,8 +553,8 @@ function uploadForm(form) {
       if (bar) bar.value = pct;
       if (status) {
         status.textContent = pct < 100
-          ? "Uploading… " + pct + "%"
-          : "Checking the file and pairing it with this book…";
+          ? t("Uploading… %s%%", pct)
+          : t("Checking the file and pairing it with this book…");
       }
     });
     const fail = (text) => {
@@ -562,9 +571,9 @@ function uploadForm(form) {
         location.replace(url.href);
         return;
       }
-      fail(body.error || "The upload failed (the server answered " + xhr.status + ").");
+      fail(body.error || t("The upload failed (the server answered %s).", xhr.status));
     });
-    xhr.addEventListener("error", () => fail("The upload was interrupted. Check your connection and try again."));
+    xhr.addEventListener("error", () => fail(t("The upload was interrupted. Check your connection and try again.")));
     xhr.send(new FormData(form));
   });
 }

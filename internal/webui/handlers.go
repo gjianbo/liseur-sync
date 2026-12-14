@@ -124,7 +124,7 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request, a store.
 		sum,
 		daySeries(win, dayMin, now, loc),
 		recentSessions(langOf(r), sessions, titles, loc, labels),
-		byBook(works)).
+		byBook(langOf(r), works)).
 		Render(r.Context(), w)
 }
 
@@ -152,7 +152,7 @@ const byBookLimit = 10
 
 // byBook is the works read in this span, most time first — which is the
 // order insights.Build already leaves them in.
-func byBook(works []insights.Work) []BookStatRow {
+func byBook(l Lang, works []insights.Work) []BookStatRow {
 	rows := make([]BookStatRow, 0, min(len(works), byBookLimit))
 	for _, w := range works {
 		if len(rows) == byBookLimit {
@@ -162,8 +162,8 @@ func byBook(works []insights.Work) []BookStatRow {
 			WorkID:      w.WorkID,
 			Title:       orPlaceholder(w.Title),
 			Author:      w.Author,
-			Duration:    readingMinutes(w.TotalActiveMinutes),
-			Sittings:    sittings(w.Sessions),
+			Duration:    readingMinutes(l, w.TotalActiveMinutes),
+			Sittings:    sittings(l, w.Sessions),
 			Progression: w.CurrentProgression,
 			Finished:    w.Status == reading.StatusFinished,
 		})
@@ -215,7 +215,7 @@ func recentSessions(l Lang, sessions []store.Session, titles map[string]string, 
 			DeviceName:    labels[ses.DeviceID],
 			DeviceIDShort: compactDeviceID(ses.DeviceID),
 			Minutes:       int(active / 60),
-			Duration:      readingDuration(asDuration(active, time.Second)),
+			Duration:      readingDuration(l, asDuration(active, time.Second)),
 			StartProg:     ses.StartProg,
 			EndProg:       ses.EndProg,
 		})
@@ -269,12 +269,12 @@ func (s *Server) handleWork(w http.ResponseWriter, r *http.Request, a store.Auth
 	loc := userLoc(&store.User{Timezone: snapshot.Timezone})
 	d := WorkDetail{
 		Work: wk, Sessions: stat.Sessions,
-		Duration: readingMinutes(stat.TotalActiveMinutes),
-		Sittings: sittings(stat.Sessions),
+		Duration: readingMinutes(langOf(r), stat.TotalActiveMinutes),
+		Sittings: sittings(langOf(r), stat.Sessions),
 		Pages:    stat.TotalPages, CurrentProg: stat.CurrentProgression,
 	}
 	if seconds := stat.ETASeconds; seconds != nil && *seconds <= float64((1<<63-1)/int64(time.Second)) {
-		d.ETAHuman = readingDuration(asDuration(*seconds, time.Second))
+		d.ETAHuman = readingDuration(langOf(r), asDuration(*seconds, time.Second))
 	}
 	if stat.FirstReadDay != nil {
 		first, err := time.ParseInLocation(insights.DayFormat, *stat.FirstReadDay, loc)
@@ -321,7 +321,7 @@ func (s *Server) handleWork(w http.ResponseWriter, r *http.Request, a store.Auth
 			WorkTitle: d.Work.Title,
 			DeviceID:  ses.DeviceID,
 			Minutes:   int(active / 60),
-			Duration:  readingDuration(asDuration(active, time.Second)),
+			Duration:  readingDuration(langOf(r), asDuration(active, time.Second)),
 			StartProg: ses.StartProg,
 			EndProg:   ses.EndProg,
 		})

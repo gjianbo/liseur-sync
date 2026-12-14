@@ -1,6 +1,15 @@
 // Reader controls and native sync over the Readium publication engine.
 
 import "./reader-engine.js";
+
+// i18n.js is a plain script the page also loads directly: importing it
+// here keeps the module graph self-contained, and it degrades to the
+// English key where there is no document.
+import "./i18n.js";
+
+// The test harness evaluates these modules without running the import,
+// so the fallback has to stand on its own: it answers in English.
+const t = globalThis.liseurT ?? ((key) => key);
 import { audioPanel } from "./reader-audio-panel.js";
 import { seekScrubber } from "./audio-seek.js";
 import { screenWakeLock } from "./audio-wake-lock.js";
@@ -176,7 +185,7 @@ let chapterLoadingTimer = null;
 let chapterLoadingGeneration = 0;
 const CHAPTER_LOADING_MIN_MS = 250;
 
-function startChapterLoading(message = "Loading chapter…", delay = 0) {
+function startChapterLoading(message = t("Loading chapter…"), delay = 0) {
   const generation = ++chapterLoadingGeneration;
   clearTimeout(chapterLoadingTimer);
   if (!chapterLoader && !progressRail) return { show() {}, relabel() {}, stop() {} };
@@ -316,18 +325,18 @@ const stuckDiscard = document.getElementById("reader-stuck-discard");
 let stuck = [];
 
 const stuckNames = {
-  position: "reading position",
-  session: "reading session",
-  annotation: "annotation",
+  position: () => t("reading position"),
+  session: () => t("reading session"),
+  annotation: () => t("annotation"),
 };
 
 function stuckSentence(records) {
-  if (records.length > 1) return `${records.length} reading changes could not be saved.`;
+  if (records.length > 1) return t("%s reading changes could not be saved.", records.length);
   const [only] = records;
-  const name = stuckNames[only.kind] || "reading change";
+  const name = (stuckNames[only.kind] || (() => t("reading change")))();
   return only.error
-    ? `A ${name} could not be saved: ${only.error}.`
-    : `A ${name} could not be saved.`;
+    ? t("A %s could not be saved: %s.", name, only.error)
+    : t("A %s could not be saved.", name);
 }
 
 // showStuck names what the queue is holding and offers the two answers
@@ -501,7 +510,7 @@ const auth = readerAuth({
   onExhausted(err) {
     if (cfg.offline) {
       syncExpired = true;
-      say("Sign in again to sync offline changes.", true);
+      say(t("Sign in again to sync offline changes."), true);
       return;
     }
     syncExpired = true;
@@ -570,16 +579,16 @@ function readerSyncState(trigger) {
   const retry = document.createElement("button");
   retry.type = "button";
   retry.className = "reader-offline-sync-retry";
-  retry.textContent = "Try again";
+  retry.textContent = t("Try again");
   retry.addEventListener("click", () => trigger());
   wrap.append(text, retry);
   document.querySelector(".reader-actions")?.prepend(wrap);
   const set = state => {
     const synced = state === "synced";
     wrap.dataset.state = synced ? "synced" : "waiting";
-    text.textContent = synced ? "Synced" : "Waiting to sync";
+    text.textContent = synced ? t("Synced") : t("Waiting to sync");
     retry.hidden = synced;
-    retry.setAttribute("aria-label", synced ? "Synced" : "Try again: waiting to sync");
+    retry.setAttribute("aria-label", synced ? t("Synced") : t("Try again: waiting to sync"));
     // A queue with nothing in it is not news, and a control that says so
     // forever costs the top bar its width on a phone. It is back the
     // moment this device owes something.
@@ -652,7 +661,7 @@ async function prepareReadingSync(identity) {
     // straight through the way it always did.
     console.warn("Reading changes cannot be queued locally:", error);
     historyStorageError = true;
-    say("Reading history cannot be saved on this device: " + error.message, true);
+    say(t("Reading history cannot be saved on this device: %s", error.message), true);
     offlineContext = null;
     return;
   }
@@ -727,7 +736,7 @@ async function checkOfflineAccount() {
     releaseOfflineReader?.();
     releaseOfflineReader = null;
     sessionOwner = false;
-    say("Offline access ended. Close this reader and sign in again.", true);
+    say(t("Offline access ended. Close this reader and sign in again."), true);
   }
 }
 if (globalThis.BroadcastChannel) {
@@ -846,7 +855,7 @@ async function rememberFurthest(ops, { furthestFloor: nextFloor = furthestFloor,
     const base = forced ? [] : furthest;
     furthest = mergeFurthest(base, ops, workID, floor);
     historyStorageError = true;
-    say("Furthest positions are only kept until this tab closes; device storage is unavailable.", true);
+    say(t("Furthest positions are only kept until this tab closes; device storage is unavailable."), true);
     return;
   }
   let stored;
@@ -856,7 +865,7 @@ async function rememberFurthest(ops, { furthestFloor: nextFloor = furthestFloor,
     });
   } catch (error) {
     historyStorageError = true;
-    say(error.message || "Reading history could not be saved.", true);
+    say(error.message || t("Reading history could not be saved."), true);
     throw error;
   }
   if (current(stamp)) furthest = stored;
@@ -922,17 +931,17 @@ function showCatchup() {
     // are; deciding which one the reader meant is not this program's
     // business.
     catchupText.textContent = mineLabel && thereLabel
-      ? `This device is at ${mineLabel}; another device reached ${thereLabel}. Which one is where you are?`
-      : "This device and another device are in different places in this book.";
-    catchupAccept.textContent = thereLabel ? `Go to ${thereLabel}` : "Go to the other position";
-    catchupDismiss.textContent = mineLabel ? `Stay at ${mineLabel}` : "Stay here";
-    setDetail([placeDetail(mine, "Here"), placeDetail(there, "Another device")]);
+      ? t("This device is at %s; another device reached %s. Which one is where you are?", mineLabel, thereLabel)
+      : t("This device and another device are in different places in this book.");
+    catchupAccept.textContent = thereLabel ? t("Go to %s", thereLabel) : t("Go to the other position");
+    catchupDismiss.textContent = mineLabel ? t("Stay at %s", mineLabel) : t("Stay here");
+    setDetail([placeDetail(mine, t("Here")), placeDetail(there, t("Another device"))]);
   } else {
     catchupText.textContent = thereLabel
-      ? `Continue from ${thereLabel} read on another device?`
-      : "Continue from the position read on another device?";
-    catchupAccept.textContent = "Continue there";
-    catchupDismiss.textContent = "Stay here";
+      ? t("Continue from %s read on another device?", thereLabel)
+      : t("Continue from the position read on another device?");
+    catchupAccept.textContent = t("Continue there");
+    catchupDismiss.textContent = t("Stay here");
     setDetail([placeDetail(there, "")]);
   }
   showExcerpt(catchupExcerpt, there);
@@ -985,7 +994,7 @@ async function rememberAnswer(op, settled) {
     });
     return true;
   } catch (error) {
-    say(error.message || "This sync choice could not be saved.", true);
+    say(error.message || t("This sync choice could not be saved."), true);
     return false;
   }
 }
@@ -1017,7 +1026,7 @@ async function withdrawQueuedPositions() {
     if (navigator.locks) await navigator.locks.request(outboxLock(offlineContext), withdraw);
     else await withdraw();
   } catch (error) {
-    say(error.message || "Queued positions could not be updated.", true);
+    say(error.message || t("Queued positions could not be updated."), true);
     throw error;
   }
   return retainedPeak;
@@ -1157,7 +1166,7 @@ async function goThere(op, stamp, activity, still) {
   // Close the old sitting at its actual page, not at the remote destination.
   endSession();
   restoring = true;
-  const loading = startChapterLoading("Syncing to reading position…");
+  const loading = startChapterLoading(t("Syncing to reading position…"));
   let landed = false;
   try {
     for (const target of startCandidates(op)) {
@@ -1176,18 +1185,18 @@ async function goThere(op, stamp, activity, still) {
     loading.stop();
     restoring = false;
   }
-  if (!landed && valid()) throw Error("That reading position could not be opened.");
+  if (!landed && valid()) throw Error(t("That reading position could not be opened."));
   if (!landed || !valid()) return false;
   if (retainedPeak) {
     // Queue the chosen current place after the retained peak before settling
     // anything. A failed write leaves both the question and the local retry owed.
     readingDirty = true;
     await push();
-    if (readingDirty) throw Error("The destination opened, but could not be saved. Try taking it again.");
+    if (readingDirty) throw Error(t("The destination opened, but could not be saved. Try taking it again."));
   }
   if (!current(stamp)) return false;
   if (!await rememberAnswer(op, !retainedPeak))
-    throw Error("The destination opened, but this sync choice could not be saved. Try taking it again.");
+    throw Error(t("The destination opened, but this sync choice could not be saved. Try taking it again."));
   if (!current(stamp) || activity !== activityGeneration) return false;
   retryOp = null;
   readingDirty = false;
@@ -1215,7 +1224,7 @@ catchupAccept?.addEventListener("click", async () => {
   try {
     if (await goThere(shown.op, stamp, activity, () => catchup.canAccept(shown))) hideCatchup();
   } catch (error) {
-    say(error.message || "The other position could not be taken.", true);
+    say(error.message || t("The other position could not be taken."), true);
   }
 });
 
@@ -1282,16 +1291,16 @@ function sendMineNow() {
 }
 
 const SYNC_SUMMARIES = {
-  "no-remote": "No other device has a position for this book yet. This page is being sent, and will be there when one asks.",
-  "no-position": "Nothing has been read in this book yet, here or anywhere else. Your place will sync as soon as you have one.",
-  "in-step": "Both devices are in the same place. Nothing to do.",
-  "no-local": "Only your other device has read this book so far.",
-  "owed": "The server has an older copy of this device's own position. Nothing else has read this book, so this page is simply on its way up.",
-  "unreadable": "The position from your other device cannot be opened in this copy of the book. Keeping this page sends it instead.",
-  "ahead": "Your other device has read further than this one.",
-  "behind": "This device has read further than your other one.",
-  "same-page": "The same page, but not the same spot. The passage below is what the other device had on screen.",
-  "near-page": "Within a whisker of each other, but not the same spot. The passage below is what the other device had on screen.",
+  "no-remote": t("No other device has a position for this book yet. This page is being sent, and will be there when one asks."),
+  "no-position": t("Nothing has been read in this book yet, here or anywhere else. Your place will sync as soon as you have one."),
+  "in-step": t("Both devices are in the same place. Nothing to do."),
+  "no-local": t("Only your other device has read this book so far."),
+  "owed": t("The server has an older copy of this device's own position. Nothing else has read this book, so this page is simply on its way up."),
+  "unreadable": t("The position from your other device cannot be opened in this copy of the book. Keeping this page sends it instead."),
+  "ahead": t("Your other device has read further than this one."),
+  "behind": t("This device has read further than your other one."),
+  "same-page": t("The same page, but not the same spot. The passage below is what the other device had on screen."),
+  "near-page": t("Within a whisker of each other, but not the same spot. The passage below is what the other device had on screen."),
 };
 
 // `same-page` from the decision means only that the two progressions
@@ -1319,7 +1328,7 @@ async function askBookSync() {
     // whole of the action.
     if (cfg.offline) {
       offlineCoordinator?.trigger();
-      presentBookSync(null, "This copy is offline. Your reading is saved here and syncs when this device is next online.");
+      presentBookSync(null, t("This copy is offline. Your reading is saved here and syncs when this device is next online."));
       return;
     }
     const stamp = snapshot();
@@ -1332,17 +1341,17 @@ async function askBookSync() {
       : null;
     if (!current(stamp)) return;
     if (!result) {
-      presentBookSync(null, "This book is not syncing on this device.");
+      presentBookSync(null, t("This book is not syncing on this device."));
       return;
     }
     if (!result.ok) {
-      presentBookSync(null, "The server could not be reached. Your reading is safe here and will be sent when it can.");
+      presentBookSync(null, t("The server could not be reached. Your reading is safe here and will be sent when it can."));
       return;
     }
     catchup.observe(result.op);
     presentBookSync(result.op, null);
   } catch (error) {
-    say(error.message || "Reading history could not be loaded.", true);
+    say(error.message || t("Reading history could not be loaded."), true);
   } finally {
     syncAsking = false;
     syncButton?.removeAttribute("aria-busy");
@@ -1384,7 +1393,7 @@ function presentBookSync(remote, note) {
 
   syncSummary.textContent = note ||
     SYNC_SUMMARIES[relationWording(decision, mine, there)] || "";
-  syncHereText.textContent = placeLabel(mine) || "Not known yet";
+  syncHereText.textContent = placeLabel(mine) || t("Not known yet");
   syncThereText.textContent = placeSentence(there) || "";
   syncThereSide.hidden = !other;
   showExcerpt(syncHereExcerpt, mine);
@@ -1409,14 +1418,16 @@ function presentBookSync(remote, note) {
   syncFurthestTake.hidden = !peak;
   if (syncFurthestForget) syncFurthestForget.hidden = !peak || cfg.offline || !furthestVerified || !!note;
   syncFurthestText.textContent = peak
-    ? `${placeSentence(peakPlace) || percent(peak.progression)}. ${furthestVerified && !note
-      ? "Includes retained server history." : "Furthest known on this device; server history has not been verified."}`
+    ? t("%s. %s", placeSentence(peakPlace) || percent(peak.progression),
+        furthestVerified && !note
+          ? t("Includes retained server history.")
+          : t("Furthest known on this device; server history has not been verified."))
     : "";
   showExcerpt(syncFurthestExcerpt, peakPlace);
   syncBack.hidden = !furthestBack || !current(furthestBack.stamp);
   // With nothing to choose between, the only button left is the way
   // out, and calling it "Cancel" would suggest something was pending.
-  syncCancel.textContent = syncTake.hidden && syncKeep.hidden && !peak ? "Close" : "Cancel";
+  syncCancel.textContent = syncTake.hidden && syncKeep.hidden && !peak ? t("Close") : t("Cancel");
   if (!syncDialog.open) syncDialog.showModal();
 }
 
@@ -1439,12 +1450,12 @@ syncDialog?.addEventListener("close", () => {
 async function navigateHistorical(choice, still) {
   const valid = () => current(choice.stamp) && !document.hidden &&
     activityGeneration === choice.activity && editionSHA() === choice.edition && still();
-  if (!valid()) throw Error("The reading position changed. Open sync again before choosing.");
+  if (!valid()) throw Error(t("The reading position changed. Open sync again before choosing."));
   if (offlineContext) await assertOfflineContext(offlineContext);
   if (!valid() || JSON.stringify(positionHere()) !== choice.local)
-    throw Error("The page moved. Open sync again before choosing.");
-  if (!await settleBeforeAnswer()) throw Error("This page could not be saved. The furthest position was not taken.");
-  if (!valid()) throw Error("The reading position changed. Open sync again before choosing.");
+    throw Error(t("The page moved. Open sync again before choosing."));
+  if (!await settleBeforeAnswer()) throw Error(t("This page could not be saved. The furthest position was not taken."));
+  if (!valid()) throw Error(t("The reading position changed. Open sync again before choosing."));
   const back = { op: positionHere(), stamp: snapshot() };
   endSession();
   restoring = true;
@@ -1464,16 +1475,16 @@ async function navigateHistorical(choice, still) {
   } finally {
     restoring = false;
   }
-  if (!landed) throw Error("That position could not be opened.");
+  if (!landed) throw Error(t("That position could not be opened."));
   furthestBack = back;
   // Historical navigation is a new local choice, never an agreed server head.
   readingDirty = true;
   await push();
-  if (readingDirty) throw Error("The destination opened, but could not be saved on this device.");
+  if (readingDirty) throw Error(t("The destination opened, but could not be saved on this device."));
   syncCovered = false;
   syncDialog.close();
   hideCatchup();
-  flash("Position opened. Use Sync to return to your previous place.");
+  flash(t("Position opened. Use Sync to return to your previous place."));
 }
 
 syncFurthestTake?.addEventListener("click", async () => {
@@ -1500,13 +1511,13 @@ syncFurthestForget?.addEventListener("click", async () => {
     const valid = () => current(choice.stamp) && !document.hidden &&
       activityGeneration === choice.activity && editionSHA() === choice.edition &&
       furthestOffered === choice;
-    if (!valid()) throw Error("The reading position changed. Open sync again before choosing.");
+    if (!valid()) throw Error(t("The reading position changed. Open sync again before choosing."));
     if (offlineContext) await assertOfflineContext(offlineContext);
     if (!valid() || JSON.stringify(positionHere()) !== choice.local)
-      throw Error("The page moved. Open sync again before choosing.");
+      throw Error(t("The page moved. Open sync again before choosing."));
     if (!await settleBeforeAnswer())
-      throw Error("This page could not be saved. The furthest position was not forgotten.");
-    if (!valid()) throw Error("The reading position changed. Open sync again before choosing.");
+      throw Error(t("This page could not be saved. The furthest position was not forgotten."));
+    if (!valid()) throw Error(t("The reading position changed. Open sync again before choosing."));
     const uptoSeq = furthest.reduce(
       (max, op) => Math.max(max, Number(op?.seq) > 0 ? Math.trunc(Number(op.seq)) : 0),
       Math.max(choice.uptoSeq || 0, furthestUptoSeq, furthestFloor),
@@ -1516,16 +1527,16 @@ syncFurthestForget?.addEventListener("click", async () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ upto_seq: uptoSeq }),
     });
-    if (!resp.ok) throw Error("The furthest position could not be forgotten.");
+    if (!resp.ok) throw Error(t("The furthest position could not be forgotten."));
     const body = await resp.json().catch(() => null);
     const floor = Number(body?.furthest_floor);
     if (!Number.isFinite(floor) || floor < 0)
-      throw Error("The server returned an invalid furthest floor.");
+      throw Error(t("The server returned an invalid furthest floor."));
     await rememberFurthest([], { furthestFloor: Math.trunc(floor), forced: true });
     furthestOffered = null;
     syncCovered = false;
     syncDialog.close();
-    flash("Furthest position forgotten.");
+    flash(t("Furthest position forgotten."));
   } catch (error) {
     syncSummary.textContent = error.message;
   } finally {
@@ -1561,7 +1572,7 @@ syncTake?.addEventListener("click", async () => {
   // away the answer and the chance to give it again in one move.
   if (!await settleBeforeAnswer()) {
     syncSummary.textContent =
-      "This page could not be sent, so the other position was not taken. Try again in a moment.";
+      t("This page could not be sent, so the other position was not taken. Try again in a moment.");
     return;
   }
   // Sending can take a moment, and Cancel and Escape both keep working
@@ -1577,7 +1588,7 @@ syncTake?.addEventListener("click", async () => {
     syncDialog.close();
     hideCatchup();
   } catch (error) {
-    syncSummary.textContent = error.message || "The other position could not be taken.";
+    syncSummary.textContent = error.message || t("The other position could not be taken.");
   }
 });
 
@@ -1590,7 +1601,7 @@ syncKeep?.addEventListener("click", async () => {
   if (answer === "withdrawn" || syncOffered !== op) return;
   if (answer === "unsent") {
     syncSummary.textContent =
-      "This page could not be sent, so nothing was settled. Try again in a moment.";
+      t("This page could not be sent, so nothing was settled. Try again in a moment.");
     return;
   }
   syncCovered = false;
@@ -1599,6 +1610,16 @@ syncKeep?.addEventListener("click", async () => {
 });
 
 // ------------------------------------------------------ annotations
+// The kind labels a reader sees on an annotation entry. The stored
+// kind stays what the protocol calls it; only the label is translated.
+const ANNOTATION_KIND_LABELS = {
+  highlight: () => t("Highlight"),
+  note: () => t("Note"),
+  bookmark: () => t("Bookmark"),
+};
+const annotationKindLabel = kind =>
+  (ANNOTATION_KIND_LABELS[kind] || (() => kind))();
+
 
 // View-only annotation rendering (ADR-0028). The live set comes from
 // the same sync API every client uses; highlights whose CFI the engine
@@ -1660,13 +1681,13 @@ function annotationPayload(annotation, baseRev = annotation.rev || 0) {
 function annotationValidationError(annotation) {
   const bytes = value => new TextEncoder().encode(value || "").byteLength;
   if (annotation.kind === "note" && !annotation.body?.trim())
-    return "A note requires a body.";
+    return t("A note requires a body.");
   if (bytes(annotation.excerpt) > ANNOTATION_MAX_EXCERPT_BYTES)
-    return "That selection is too long to save as an annotation.";
+    return t("That selection is too long to save as an annotation.");
   if (bytes(annotation.body) > ANNOTATION_MAX_BODY_BYTES)
-    return "That note is too long to save.";
+    return t("That note is too long to save.");
   if (annotation.kind === "bookmark" && annotation.body)
-    return "A bookmark cannot have a note.";
+    return t("A bookmark cannot have a note.");
   return "";
 }
 
@@ -1676,7 +1697,7 @@ async function applyAnnotationResult(annotation, result) {
     return false;
   }
   if (!["applied", "duplicate"].includes(result.status)) {
-    say(result.reason || "The annotation could not be saved.", true);
+    say(result.reason || t("The annotation could not be saved."), true);
     return false;
   }
   annotation.rev = result.rev || annotation.rev || 0;
@@ -1713,20 +1734,20 @@ async function writeAnnotation(annotation, baseRev = annotation.rev || 0) {
     body: JSON.stringify({ annotations: [payload] }),
   });
   if (!response.ok) {
-    say("The annotation could not be saved.", true);
+    say(t("The annotation could not be saved."), true);
     return false;
   }
   const body = await response.json().catch(() => null);
   const result = body?.results?.[0];
   if (!result) {
-    say("The annotation response was incomplete.", true);
+    say(t("The annotation response was incomplete."), true);
     return false;
   }
   return applyAnnotationResult(annotation, result);
 }
 
 async function deleteAnnotation(annotation) {
-  if (!window.confirm("Delete this annotation?")) return;
+  if (!window.confirm(t("Delete this annotation?"))) return;
   if (cfg.offline) {
     const tombstone = { ...annotation, deleted: true, pending: true };
     await queueOfflineAnnotation({
@@ -1755,7 +1776,7 @@ async function deleteAnnotation(annotation) {
     return;
   }
   if (!response.ok) {
-    say("The annotation could not be deleted.", true);
+    say(t("The annotation could not be deleted."), true);
     return;
   }
   await replaceAnnotations(annotationDrawing.annotations().map(value =>
@@ -1764,7 +1785,7 @@ async function deleteAnnotation(annotation) {
 
 async function handleAnnotationConflict(local, server, record = null) {
   const keepLocal = window.confirm(
-    "This annotation changed elsewhere. Choose OK to keep your local version, or Cancel to use the server version.",
+    t("This annotation changed elsewhere. Choose OK to keep your local version, or Cancel to use the server version."),
   );
   if (keepLocal) {
     local.rev = server.rev;
@@ -1788,7 +1809,7 @@ async function handleAnnotationConflict(local, server, record = null) {
         { method: "DELETE" },
       );
       if (!response.ok) {
-        say("The annotation could not be deleted.", true);
+        say(t("The annotation could not be deleted."), true);
         return;
       }
     } else {
@@ -1926,7 +1947,7 @@ async function createSelectionAnnotation(action) {
   if (!selectedText) return;
   let body = "";
   if (action === "note") {
-    body = window.prompt("Note for this passage:", "");
+    body = window.prompt(t("Note for this passage:"), "");
     if (body === null || !body.trim()) return;
   }
   const annotation = annotationFromSelection(
@@ -1947,7 +1968,7 @@ async function createSelectionAnnotation(action) {
 
 async function createStandaloneNote() {
   if (!workID) return;
-  const body = window.prompt("Note about this place in the book:", "");
+  const body = window.prompt(t("Note about this place in the book:"), "");
   if (body === null || !body.trim()) return;
   const annotation = {
     id: opID(),
@@ -1969,20 +1990,20 @@ async function createStandaloneNote() {
 
 async function editAnnotation(annotation) {
   const nextBody = window.prompt(
-    annotation.kind === "highlight" ? "Edit attached note:" : "Edit note:",
+    annotation.kind === "highlight" ? t("Edit attached note:") : t("Edit note:"),
     annotation.body || "",
   );
   if (nextBody === null) return;
   let color = annotation.color;
   if (annotation.kind === "highlight") {
     color = window.prompt(
-      "Highlight color (yellow, green, blue, pink, purple or orange):",
+      t("Highlight color (yellow, green, blue, pink, purple or orange):"),
       annotation.color || "yellow",
     );
     if (color === null) return;
     color = color.trim().toLowerCase();
     if (!ANNOTATION_COLORS[color]) {
-      say("Choose one of the available highlight colors.", true);
+      say(t("Choose one of the available highlight colors."), true);
       return;
     }
   }
@@ -2020,11 +2041,11 @@ annotationActions?.addEventListener("click", event => {
   }
   if (["highlight", "note", "bookmark"].includes(action))
     createSelectionAnnotation(action).catch(error =>
-      say(error.message || "The annotation could not be created.", true));
+      say(error.message || t("The annotation could not be created."), true));
 });
 addNoteButton?.addEventListener("click", () => {
   createStandaloneNote().catch(error =>
-    say(error.message || "The note could not be created.", true));
+    say(error.message || t("The note could not be created."), true));
 });
 
 // ---------------------------------------------------- reading prompt
@@ -2267,7 +2288,7 @@ async function copyPrompt() {
   if (!promptTemplate) return;
   const prompt = fillPrompt(promptTemplate, promptValues());
   if (await writeClipboard(prompt)) {
-    flash("Prompt copied.");
+    flash(t("Prompt copied."));
     return;
   }
   // The prompt is still worth having, so it is handed over to be
@@ -2285,7 +2306,7 @@ async function copyPrompt() {
 // gesture either way.
 function showPromptFallback(prompt) {
   if (!promptFallback || !promptFallbackText) {
-    say("This browser would not copy the prompt.", true);
+    say(t("This browser would not copy the prompt."), true);
     return;
   }
   promptFallbackText.value = prompt;
@@ -2308,7 +2329,7 @@ promptFallbackCopy?.addEventListener("click", () => {
   writeClipboard(text).then(copied => {
     if (copied) {
       promptFallback?.close();
-      flash("Prompt copied.");
+      flash(t("Prompt copied."));
       return;
     }
     // Still refused. The reader's own copy gesture is the way out, so
@@ -2342,7 +2363,7 @@ promptButton?.addEventListener("pointerdown", () => {
 
 promptButton?.addEventListener("click", () => {
   copyPrompt().catch(error =>
-    say(error.message || "The prompt could not be copied.", true))
+    say(error.message || t("The prompt could not be copied."), true))
     .finally(() => {
       promptButtonPreservingSelection = false;
     });
@@ -2384,7 +2405,7 @@ function buildAnnotationList() {
     }
     const kind = document.createElement("span");
     kind.className = "reader-ann-kind";
-    kind.textContent = a.kind + (a.pending ? " · pending" : "");
+    kind.textContent = annotationKindLabel(a.kind) + (a.pending ? t(" · pending") : "");
     entry.append(kind);
     const text = document.createElement("span");
     text.className = "reader-ann-text";
@@ -2401,13 +2422,13 @@ function buildAnnotationList() {
     if (a.kind !== "bookmark") {
       const edit = document.createElement("button");
       edit.type = "button";
-      edit.textContent = "Edit";
+      edit.textContent = t("Edit");
       edit.addEventListener("click", () => editAnnotation(a));
       actions.append(edit);
     }
     const remove = document.createElement("button");
     remove.type = "button";
-    remove.textContent = "Delete";
+    remove.textContent = t("Delete");
     remove.addEventListener("click", () => deleteAnnotation(a));
     actions.append(remove);
     li.append(actions);
@@ -2566,7 +2587,7 @@ let fractionRetryTimer = null;
 let fractionRetryAttempt = 0;
 const FRACTION_RETRY_DELAYS = [250, 750, 1500, 3000, 6000];
 const FRACTION_WAIT_MESSAGE =
-  "Position sync is paused until the reader can measure this page.";
+  t("Position sync is paused until the reader can measure this page.");
 let fractionWaitShown = false;
 
 function cancelScheduledPush() {
@@ -2772,7 +2793,7 @@ async function pushPosition() {
       // An expired local account cannot be queued into. The reader
       // keeps reading; the credential layer is what says so.
       if (!cfg.offline && err?.code === "auth") {
-        say("This account changed. Reopen the reader before saving more positions.", true);
+        say(t("This account changed. Reopen the reader before saving more positions."), true);
         historyStorageError = true;
         offlineContext = null;
         readingCoordinator?.stop();
@@ -2783,7 +2804,7 @@ async function pushPosition() {
         return;
       }
       historyStorageError = true;
-      say(err.message || "This reading position could not be saved on this device.", true);
+      say(err.message || t("This reading position could not be saved on this device."), true);
     }
     return;
   }
@@ -2808,7 +2829,7 @@ async function pushPosition() {
     const result = out?.results?.[0];
     if (result?.op_id === op.op_id && result.status === "conflict") {
       if (retryOp?.op === op) retryOp = null;
-      say("This position changed while it was syncing. Retrying with a new operation.", true);
+      say(t("This position changed while it was syncing. Retrying with a new operation."), true);
       return;
     }
     if (!positionAcknowledged(out, op)) return;
@@ -2967,7 +2988,7 @@ function checkpointSession() {
     bookID: cfg.bookID,
     checkpoint,
   }).catch(error => say(
-    error.message || "This reading progress could not be saved on this device.",
+    error.message || t("This reading progress could not be saved on this device."),
     true,
   ));
 }
@@ -3068,7 +3089,7 @@ async function endSession(explicitFraction) {
       if (cfg.offline) notifyOfflineChange();
       else readingCoordinator?.trigger();
     } catch (error) {
-      say(error.message || "This reading session could not be saved on this device.", true);
+      say(error.message || t("This reading session could not be saved on this device."), true);
     }
     return;
   }
@@ -3117,7 +3138,7 @@ async function pushSession(closing) {
       refused: (item, code) => {
         unsent = unsent.filter((p) => p !== item);
         console.warn("Reading session refused:", code);
-        say("A reading session could not be saved; other reading will still sync.", true);
+        say(t("A reading session could not be saved; other reading will still sync."), true);
       },
     });
   } catch (err) {
@@ -3553,7 +3574,7 @@ const fullscreenAvailable = !!(enterFullscreen && exitFullscreen) &&
 
 async function toggleFullscreen() {
   if (!fullscreenAvailable) {
-    flash("Full screen is unavailable. Add Liseur to your Home Screen for a full-screen reader.");
+    flash(t("Full screen is unavailable. Add Liseur to your Home Screen for a full-screen reader."));
     return;
   }
   try {
@@ -3561,7 +3582,7 @@ async function toggleFullscreen() {
     if (fullscreenElement()) await exitFullscreen.call(document);
     else await enterFullscreen.call(fullscreenRoot);
   } catch (err) {
-    flash("This browser would not switch to full screen.");
+    flash(t("This browser would not switch to full screen."));
   }
 }
 
@@ -3572,10 +3593,10 @@ if (fullscreenBtn) {
     const p = fullscreenBtn.querySelector("path");
     if (fullscreenElement()) {
       p.setAttribute("d", MINIMIZE_PATH);
-      fullscreenBtn.title = "Exit full screen (f)";
+      fullscreenBtn.title = t("Exit full screen (f)");
     } else {
       p.setAttribute("d", MAXIMIZE_PATH);
-      fullscreenBtn.title = "Full screen (f)";
+      fullscreenBtn.title = t("Full screen (f)");
     }
   };
   document.addEventListener("fullscreenchange", updateFullscreen);
@@ -4141,7 +4162,7 @@ function paint(location) {
 // neither the positions nor the engine can name one.
 function readerPage(location) {
   const pair = readerPagePair(location);
-  return pair ? pair.page + " of " + pair.total : null;
+  return pair ? t("%s of %s", pair.page, pair.total) : null;
 }
 
 // readerPagePair is the same answer with the two numbers kept apart,
@@ -4168,7 +4189,7 @@ function chapterLabel(location) {
   if (tocItem && tocItem.label) return tocItem.label.trim();
   const section = location.section || {};
   if (typeof section.current === "number" && section.total) {
-    return "Chapter " + (section.current + 1) + " of " + section.total;
+    return t("Chapter %s of %s", section.current + 1, section.total);
   }
   return "";
 }
@@ -4191,15 +4212,17 @@ function footerMiddle(location) {
       const chapter = chapterForLocation(chapters.chapters, chapters.chapterIndexByResource, section.current, currentPage);
       const pagesLeft = pagesLeftInChapter(chapter, currentPage);
       if (pagesLeft === null) return "";
-      if (pagesLeft === 0) return "Last page in chapter";
-      return pagesLeft + (pagesLeft === 1 ? " page" : " pages") + " left in chapter";
+      if (pagesLeft === 0) return t("Last page in chapter");
+      return pagesLeft === 1
+        ? t("%s page left in chapter", pagesLeft)
+        : t("%s pages left in chapter", pagesLeft);
     }
     case "time-chapter":
       return finite(time.section)
-        ? durationText(time.section) + " left in chapter"
+        ? t("%s left in chapter", durationText(time.section))
         : "";
     case "time-book":
-      return finite(time.total) ? durationText(time.total) + " left in book" : "";
+      return finite(time.total) ? t("%s left in book", durationText(time.total)) : "";
     case "empty":
       return "";
     default:
@@ -4211,13 +4234,13 @@ function footerMiddle(location) {
 // "2 hrs 5 mins", or a friendly line for nearly nothing left.
 function durationText(minutes) {
   const total = Math.round(minutes);
-  if (total < 1) return "Less than a minute";
+  if (total < 1) return t("Less than a minute");
   const hours = Math.floor(total / 60);
   const rest = total % 60;
-  const mins = rest + (rest === 1 ? " min" : " mins");
+  const mins = rest === 1 ? t("%s min", rest) : t("%s mins", rest);
   if (hours === 0) return mins;
-  const hrs = hours + (hours === 1 ? " hr" : " hrs");
-  return rest === 0 ? hrs : hrs + " " + mins;
+  const hrs = hours === 1 ? t("%s hr", hours) : t("%s hrs", hours);
+  return rest === 0 ? hrs : `${hrs} ${mins}`;
 }
 
 // A click on the footer cycles the middle slot, and only that: the
@@ -4235,7 +4258,7 @@ function cycleFooter() {
 
 async function goToPage(page) {
   if (!view) return;
-  const loading = startChapterLoading(`Loading page ${page}…`);
+  const loading = startChapterLoading(t("Loading page %s…", page));
   try {
     if (positions) {
       const loc = pageLocation(positions, page);
@@ -4270,8 +4293,8 @@ function openGoto(kind) {
   if (!gotoDialog || !gotoInput) return;
   gotoKind = kind;
   if (kind === "percent") {
-    if (gotoTitle) gotoTitle.textContent = "Go to percentage";
-    if (gotoLabel) gotoLabel.textContent = "Percentage";
+    if (gotoTitle) gotoTitle.textContent = t("Go to percentage");
+    if (gotoLabel) gotoLabel.textContent = t("Percentage");
     gotoInput.min = "0";
     gotoInput.max = "100";
     gotoInput.step = "1";
@@ -4285,8 +4308,8 @@ function openGoto(kind) {
         ? here.location.total
         : null;
     if (!total) return;
-    if (gotoTitle) gotoTitle.textContent = "Go to page";
-    if (gotoLabel) gotoLabel.textContent = "Page number";
+    if (gotoTitle) gotoTitle.textContent = t("Go to page");
+    if (gotoLabel) gotoLabel.textContent = t("Page number");
     gotoInput.min = "1";
     gotoInput.max = String(total);
     gotoInput.step = "1";
@@ -4305,7 +4328,7 @@ function openGoto(kind) {
       );
     }
     gotoInput.value = current !== null ? String(current) : "";
-    if (gotoUnit) gotoUnit.textContent = "of " + total;
+    if (gotoUnit) gotoUnit.textContent = t("of %s", total);
   }
   gotoDialog.showModal();
   gotoInput.select();
@@ -4333,7 +4356,7 @@ if (gotoForm) {
     if (gotoKind === "percent") {
       const pct = Math.min(Math.max(val, 0), 100);
       if (view) {
-        const loading = startChapterLoading(`Loading ${pct}%…`);
+        const loading = startChapterLoading(t("Loading %s%%…", pct));
         await view.goToFraction(pct / 100)
           .catch(() => {})
           .finally(loading.stop);
@@ -4481,21 +4504,21 @@ tocList.addEventListener("click", (e) => {
   toggleTOC(false);
   const title = a.textContent?.trim();
   if (view) {
-    const loading = startChapterLoading(title ? `Loading ${title}…` : "Loading chapter…");
+    const loading = startChapterLoading(title ? t("Loading %s…", title) : t("Loading chapter…"));
     view.goTo(a.dataset.href)
-      .catch(() => { say(`"${title || "That chapter"}" could not be opened. Try again.`, true); })
+      .catch(() => { say(t("\"%s\" could not be opened. Try again.", title || t("That chapter")), true); })
       .finally(loading.stop);
   }
 });
 
 function turn(direction) {
   if (!noteNavigation()) return undefined;
-  const chapterMessage = direction > 0 ? "Loading next chapter…" : "Loading previous chapter…";
+  const chapterMessage = direction > 0 ? t("Loading next chapter…") : t("Loading previous chapter…");
   // A chapter turn waits as long as a page turn before it says anything.
   // The frame pool keeps the neighbouring chapters built, so most chapter
   // turns are as quick as a page turn, and a loader shown for one of them
   // would only look like a delay.
-  const loading = startChapterLoading(isChapterEdge(direction) ? chapterMessage : "Loading page…", 80);
+  const loading = startChapterLoading(isChapterEdge(direction) ? chapterMessage : t("Loading page…"), 80);
   const beforeSection = view.lastLocation?.section?.current;
   const promise = direction > 0 ? view.goRight() : view.goLeft();
   const finished = () => {
@@ -4832,13 +4855,13 @@ function handleKeys(e) {
       break;
     case "Home":
       if (noteNavigation()) {
-        const loading = startChapterLoading("Loading beginning…");
+        const loading = startChapterLoading(t("Loading beginning…"));
         view.goToFraction(0).catch(() => {}).finally(loading.stop);
       }
       break;
     case "End":
       if (noteNavigation()) {
-        const loading = startChapterLoading("Loading end…");
+        const loading = startChapterLoading(t("Loading end…"));
         view.goToFraction(1).catch(() => {}).finally(loading.stop);
       }
       break;
@@ -4858,7 +4881,7 @@ window.addEventListener("beforeunload", () => {
 
 (async function start() {
   try {
-    say("Opening the publication…");
+    say(t("Opening the publication…"));
     view = document.createElement("readium-view");
     stage.append(view);
     view.addEventListener("relocate", (e) => {
@@ -4904,15 +4927,15 @@ window.addEventListener("beforeunload", () => {
       }
       const href = e.detail?.href;
       if (!href) return;
-      const loading = startChapterLoading("Loading chapter…");
+      const loading = startChapterLoading(t("Loading chapter…"));
       view.goTo(href)
-        .catch(() => { say("That link could not be opened.", true); })
+        .catch(() => { say(t("That link could not be opened."), true); })
         .finally(loading.stop);
     });
     const local = cfg.offline
       ? await getReadySnapshot({ partition: storagePartition(), bookID: cfg.bookID })
       : null;
-    if (cfg.offline && !local) throw Error("This book is not available offline.");
+    if (cfg.offline && !local) throw Error(t("This book is not available offline."));
     if (cfg.offline) {
       offlineSnapshot = local;
       // Offline the catalog cannot be asked, but it already was: a
@@ -4927,7 +4950,7 @@ window.addEventListener("beforeunload", () => {
         ...await accountContext(offlinePartition, offlineAccount), deviceID: local.deviceID,
       };
       if (local.epoch !== offlineContext.epoch)
-        throw new Error("This offline copy belongs to an expired sign-in.");
+        throw new Error(t("This offline copy belongs to an expired sign-in."));
       releaseOfflineReader = await claimOfflineReader(offlineContext, cfg.bookID);
       await assertOfflineContext(offlineContext);
       workID = local.workID || local.localPosition?.work_id || null;
@@ -5096,7 +5119,7 @@ window.addEventListener("beforeunload", () => {
     if (readingCoordinator) readingCoordinator.trigger();
   } catch (err) {
     releaseOfflineReader?.();
-    say((err && err.message) || "this book could not be opened", true);
+    say((err && err.message) || t("this book could not be opened"), true);
   }
 })();
 
@@ -5180,7 +5203,7 @@ function syncAudioMediaMetadata(force = false) {
   if (!audioMediaSession || audioBar?.hidden) return;
   const cur = Number.isFinite(audioEl?.currentTime) ? audioEl.currentTime : 0;
   const chapter = audioChapterAt(cur) || "";
-  const title = bookTitle() || audioInfo?.audiobook?.title || "Audiobook";
+  const title = bookTitle() || audioInfo?.audiobook?.title || t("Audiobook");
   const key = title + "\u0000" + chapter;
   if (!force && key === audioMediaChapterKey) return;
   audioMediaChapterKey = key;
@@ -5221,7 +5244,7 @@ function setAudioSTTStatus(text, announce = false) {
   if (!audioSTTStatus) return;
   audioSTTStatus.setAttribute("aria-live", announce ? "polite" : "off");
   audioSTTStatus.textContent = text;
-  if (text === "Speech matched") {
+  if (text === t("Speech matched")) {
     audioSTTStatusTimer = setTimeout(() => {
       if (generation === audioSTTStatusGeneration) setAudioSTTStatus("");
     }, 4000);
@@ -5249,7 +5272,7 @@ function setFollowAudio(next) {
   if (audioFollowBtn) {
     audioFollowBtn.setAttribute("aria-pressed", followAudio ? "true" : "false");
     audioFollowBtn.classList.toggle("active", followAudio);
-    audioFollowBtn.textContent = followAudio ? "Following audio" : "Follow audio";
+    audioFollowBtn.textContent = followAudio ? t("Following audio") : t("Follow audio");
   }
   if (audioFromPageBtn) audioFromPageBtn.hidden = followAudio;
   if (audioToAudioBtn) audioToAudioBtn.hidden = followAudio;
@@ -5429,10 +5452,10 @@ async function mintAudioTicket(preserveState = false, forceSwap = false) {
       headers: { "Content-Type": "application/json" },
       body: "{}",
     });
-    if (!resp.ok) throw new Error("The audiobook stream could not be opened.");
+    if (!resp.ok) throw new Error(t("The audiobook stream could not be opened."));
     const data = await resp.json();
     if (!ready || !auth.responseCurrent(resp)) return false;
-    if (!data?.stream_url) throw new Error("The audiobook stream response is incomplete.");
+    if (!data?.stream_url) throw new Error(t("The audiobook stream response is incomplete."));
     const plan = planAudioTicketRefresh({
       expiresAt: data.expires_at,
       previousExpiresMs: audioTicketExpiresMs,
@@ -5466,8 +5489,8 @@ async function mintAudioTicket(preserveState = false, forceSwap = false) {
               else resolve();
             };
             const loaded = () => finish();
-            const failed = () => finish(new Error("The audiobook stream could not be loaded."));
-            const timer = setTimeout(() => finish(new Error("The audiobook stream timed out.")), 30000);
+            const failed = () => finish(new Error(t("The audiobook stream could not be loaded.")));
+            const timer = setTimeout(() => finish(new Error(t("The audiobook stream timed out."))), 30000);
             audioEl.addEventListener("loadedmetadata", loaded, { once: true });
             audioEl.addEventListener("error", failed, { once: true });
           });
@@ -5488,7 +5511,7 @@ async function mintAudioTicket(preserveState = false, forceSwap = false) {
     }
     return true;
   } catch (error) {
-    say(error.message || "The audiobook stream could not be opened.", true);
+    say(error.message || t("The audiobook stream could not be opened."), true);
     return false;
   } finally {
     audioTicketRefreshing = false;
@@ -5618,7 +5641,7 @@ async function refineAudioSTT(reqTime, { allowPlaying = false, announce = !allow
   const showStatus = !!audioInfo.stt_enabled;
   let response = null;
   let status = "";
-  if (showStatus) setAudioSTTStatus("Matching speech…", announce);
+  if (showStatus) setAudioSTTStatus(t("Matching speech…"), announce);
   try {
     const resp = await api("v1/books/" + encodeURIComponent(cfg.bookID) + "/audio/locate", {
       method: "POST",
@@ -5629,7 +5652,7 @@ async function refineAudioSTT(reqTime, { allowPlaying = false, announce = !allow
     response = resp;
     if (!auth.responseCurrent(resp)) return false;
     if (!resp.ok) {
-      status = "Using estimated position";
+      status = t("Using estimated position");
       return false;
     }
     const data = await resp.json();
@@ -5643,7 +5666,7 @@ async function refineAudioSTT(reqTime, { allowPlaying = false, announce = !allow
     ) {
       return false;
     }
-    if (!data?.stt_matched) status = "Using estimated position";
+    if (!data?.stt_matched) status = t("Using estimated position");
     if (allowPlaying) {
       if (!followAudio || !data?.stt_matched || !data?.locator) return false;
       if (audioEl.paused || Math.abs(audioEl.currentTime - reqTime) > 25) return false;
@@ -5672,7 +5695,7 @@ async function refineAudioSTT(reqTime, { allowPlaying = false, announce = !allow
         if (seq !== sttReqSeq || !followAudio || !ready || audioBar?.hidden) return false;
         recordAudioPosition(adjusted.locator, adjusted.progression);
       }
-      if (finite(adjusted.progression)) status = "Speech matched";
+      if (finite(adjusted.progression)) status = t("Speech matched");
       return true;
     }
     if (!audioEl.paused || Math.abs(audioEl.currentTime - reqTime) >= 0.5) {
@@ -5688,11 +5711,11 @@ async function refineAudioSTT(reqTime, { allowPlaying = false, announce = !allow
       } else {
         recordAudioPosition(data.locator, data.progression);
       }
-      if (data.stt_matched && finite(data.progression)) status = "Speech matched";
+      if (data.stt_matched && finite(data.progression)) status = t("Speech matched");
       return true;
     }
   } catch {
-    status = "Using estimated position";
+    status = t("Using estimated position");
   } finally {
     if (sttAbort === controller) {
       sttAbort = null;
@@ -5725,7 +5748,7 @@ function updateAudioTimelineUI() {
   }
   if (audioChapterLabel) {
     const ch = audioChapterAt(cur);
-    audioChapterLabel.textContent = ch || audioInfo?.audiobook?.title || "Audiobook";
+    audioChapterLabel.textContent = ch || audioInfo?.audiobook?.title || t("Audiobook");
   }
   syncAudioMediaMetadata();
   updateMediaPosition(audioMediaSession, {
@@ -5997,7 +6020,7 @@ if (audioToggleBtn && audioBar && audioEl) {
     syncWakeLock();
     if (audioPlayBtn) {
       audioPlayBtn.setAttribute("data-playing", "true");
-      audioPlayBtn.setAttribute("aria-label", "Pause audiobook");
+      audioPlayBtn.setAttribute("aria-label", t("Pause audiobook"));
     }
   });
 
@@ -6050,7 +6073,7 @@ if (audioToggleBtn && audioBar && audioEl) {
     }
     if (audioPlayBtn) {
       audioPlayBtn.setAttribute("data-playing", "false");
-      audioPlayBtn.setAttribute("aria-label", "Play audiobook");
+      audioPlayBtn.setAttribute("aria-label", t("Play audiobook"));
     }
     pauseListeningInterval();
     // The close pauses the element first and empties the panel, and the

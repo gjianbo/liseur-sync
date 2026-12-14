@@ -91,7 +91,7 @@ func (s *Server) handleAudiobookshelf(w http.ResponseWriter, r *http.Request, a 
 		Query:  strings.TrimSpace(params.Get("q")),
 	}
 	if utf8.RuneCountInString(v.Query) > 256 || utf8.RuneCountInString(v.Search) > 256 {
-		http.Error(w, "search is too long", http.StatusBadRequest)
+		http.Error(w, langOf(r).T("search is too long"), http.StatusBadRequest)
 		return
 	}
 	w.Header().Add("Vary", "HX-Request, HX-Target")
@@ -123,7 +123,7 @@ func (s *Server) renderAudiobookSearch(w http.ResponseWriter, r *http.Request, a
 		}
 	}
 	fragmentHTML(w)
-	audiobookPickerResults(relPrefix(r.URL.Path), csrfFor(a), v, row).Render(r.Context(), w)
+	audiobookPickerResults(relPrefix(r.URL.Path), langOf(r), csrfFor(a), v, row).Render(r.Context(), w)
 }
 
 func (s *Server) renderAudiobookMatches(w http.ResponseWriter, r *http.Request, a store.AuthSession, u *store.User, v audiobookPageView, status int) {
@@ -370,9 +370,9 @@ func audioDuration(seconds float64) string {
 	return fmt.Sprintf("%ds", total)
 }
 
-func audioCoverage(m audiobookshelf.Mapping) string {
+func audioCoverage(l Lang, m audiobookshelf.Mapping) string {
 	_, _, start, end := m.Coverage()
-	return fmt.Sprintf("%.1f%%–%.1f%% of the ebook", 100*start, 100*end)
+	return l.T("Sync covers %.1f%%–%.1f%% of the ebook.", 100*start, 100*end)
 }
 
 func audioSegmentBookSpan(seg audiobookshelf.Segment) string {
@@ -383,15 +383,15 @@ func audioSearchable(value string) bool {
 	return value != "" && utf8.RuneCountInString(value) <= 256
 }
 
-func audioListeningSummary(p *audiobookshelf.Progress) string {
+func audioListeningSummary(l Lang, p *audiobookshelf.Progress) string {
 	if p == nil {
 		return ""
 	}
 	if p.IsFinished {
-		return "Finished"
+		return l.T("Finished listening")
 	}
 	if p.CurrentTime <= 0 && p.Progress <= 0 {
-		return "Not started"
+		return l.T("Not started")
 	}
-	return fmt.Sprintf("%s (%s listened)", audioClock(p.CurrentTime), pctProgression(p.Progress))
+	return l.T("%s (%s listened)", audioClock(p.CurrentTime), pctProgression(p.Progress))
 }

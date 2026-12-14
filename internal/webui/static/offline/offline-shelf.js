@@ -1,3 +1,9 @@
+const t = globalThis.liseurT ?? ((key, ...args) => {
+  let i = 0;
+  return String(key).replace(/%%|%[sd]/g, (m) =>
+    m === "%%" ? "%" : i < args.length ? String(args[i++]) : m);
+});
+
 import {
   activeAccount,
   accountContext,
@@ -59,7 +65,7 @@ const runner = refreshRunner({
     // all pages that is a likely way to press refresh, and a queue
     // nobody attempted must not read as a queue that emptied.
     if (!trouble && navigator.onLine === false && await queueWaiting()) {
-      trouble = "Offline. Your reading syncs when this device is back online.";
+      trouble = t("Offline. Your reading syncs when this device is back online.");
     }
     if (!trouble) return "done";
     message(trouble, true);
@@ -73,7 +79,7 @@ const runner = refreshRunner({
 const retry = document.createElement("button");
 retry.type = "button";
 retry.className = "button secondary";
-retry.textContent = "Retry sync";
+retry.textContent = t("Retry sync");
 retry.hidden = true;
 retry.addEventListener("click", () => runner.ask());
 status?.after(retry);
@@ -170,7 +176,7 @@ function copyFor(snapshot) {
     copy.append(label);
     const rail = element("span", "offline-book-progress");
     rail.setAttribute("role", "progressbar");
-    rail.setAttribute("aria-label", `${titleFor(snapshot)} reading progress`);
+    rail.setAttribute("aria-label", t("%s reading progress", titleFor(snapshot)));
     rail.setAttribute("aria-valuemin", "0");
     rail.setAttribute("aria-valuemax", "100");
     rail.setAttribute("aria-valuenow", String(Math.round(progress * 100)));
@@ -190,21 +196,21 @@ function actionsFor(snapshot, { partition, account, context, generation, redraw 
   const title = titleFor(snapshot);
   const size = sizeLabel(snapshot.bytes);
 
-  const quiet = element("button", "button secondary offline-book-remove", "Remove");
+  const quiet = element("button", "button secondary offline-book-remove", t("Remove"));
   quiet.type = "button";
   quiet.setAttribute("aria-label", size
-    ? `Remove “${title}” from this device, ${size} saved`
-    : `Remove “${title}” from this device`);
+    ? t("Remove “%s” from this device, %s saved", title, size)
+    : t("Remove “%s” from this device", title));
 
   const question = element("div", "offline-book-confirm");
   question.hidden = true;
-  question.append(element("p", "offline-book-ask", "Remove from this device?"));
+  question.append(element("p", "offline-book-ask", t("Remove from this device?")));
   question.append(element("p", "offline-book-hint",
-    size ? `${size} will be freed.` : "The saved copy will be deleted."));
+    size ? t("%s will be freed.", size) : t("The saved copy will be deleted.")));
   const choices = element("div", "offline-book-choices");
-  const keep = element("button", "button secondary offline-book-keep", "Keep");
+  const keep = element("button", "button secondary offline-book-keep", t("Keep"));
   keep.type = "button";
-  const confirm = element("button", "button danger offline-book-confirmed", "Remove");
+  const confirm = element("button", "button danger offline-book-confirmed", t("Remove"));
   confirm.type = "button";
   choices.append(keep, confirm);
   question.append(choices);
@@ -215,7 +221,7 @@ function actionsFor(snapshot, { partition, account, context, generation, redraw 
     try {
       await removeBookSnapshots({ partition, account, epoch: context.epoch, bookID: snapshot.bookID });
       notifyOfflineChange();
-      announce(`“${title}” was removed from this device.`);
+      announce(t("“%s” was removed from this device.", title));
       await refreshBooks(partition, account, context, generation, redraw);
       status?.focus();
     } catch {
@@ -225,7 +231,7 @@ function actionsFor(snapshot, { partition, account, context, generation, redraw 
       // armed with it: “Keep” answers it and “Remove” asks again. A
       // guard left unarmed here would leave both controls dead.
       guard.rearm();
-      message("Couldn't remove that. Try again.", true);
+      message(t("Couldn't remove that. Try again."), true);
       confirm.focus();
     }
   };
@@ -238,13 +244,13 @@ function actionsFor(snapshot, { partition, account, context, generation, redraw 
     arm() {
       quiet.hidden = true;
       question.hidden = false;
-      announce(`Remove “${title}” from this device?${size ? ` ${size} will be freed.` : ""}`);
+      announce(t("Remove “%s” from this device?", title) + (size ? " " + t("%s will be freed.", size) : ""));
       keep.focus();
     },
     disarm() {
       question.hidden = true;
       quiet.hidden = false;
-      announce(`“${title}” stays on this device.`);
+      announce(t("“%s” stays on this device.", title));
       // The question went away on its own. Focus goes back to the
       // button that asked only if it was still in this card: a reader
       // who moved on to another book must not be pulled back.
@@ -287,10 +293,10 @@ function drawBooks(snapshots, { partition, account, context, generation, redraw 
   books.textContent = "";
   void syncRetryVisibility();
   if (!snapshots.length) {
-    message("No books saved yet. Save a book from its page and it will be here offline.");
+    message(t("No books saved yet. Save a book from its page and it will be here offline."));
     return;
   }
-  message(`${snapshots.length === 1 ? "One book is" : `${snapshots.length} books are`} saved for offline.`);
+  message((snapshots.length === 1 ? t("One book is") : t("%s books are", snapshots.length)) + " " + t("saved for offline."));
   for (const snapshot of snapshots) {
     const item = element("article", "offline-book");
     const body = element("a", "offline-book-main");
@@ -337,7 +343,7 @@ async function refreshShelf() {
 async function render({ syncFirst = false } = {}) {
   if (!books) return;
   books.textContent = "";
-  message("Loading saved books…");
+  message(t("Loading saved books…"));
   const generation = ++renderGeneration;
   const redraw = ++shelfRedrawGeneration;
   coordinators.forEach(sync => sync.stop());
@@ -361,7 +367,7 @@ async function render({ syncFirst = false } = {}) {
       }
     }
     if (!account) {
-      message("Sign in online to manage downloaded books.");
+      message(t("Sign in online to manage downloaded books."));
       return;
     }
     const snapshots = await listReadySnapshots(partition, account);
@@ -381,7 +387,7 @@ async function render({ syncFirst = false } = {}) {
         // something waiting, so a shelf whose queue is entirely stuck
         // would otherwise read as a clean sync.
         onStuck: records => {
-          if (records?.length) trouble = "Some offline changes could not be synced.";
+          if (records?.length) trouble = t("Some offline changes could not be synced.");
         },
       });
       coordinators.push(sync);
@@ -396,7 +402,7 @@ async function render({ syncFirst = false } = {}) {
   } catch (error) {
     // The runner reads this: a shelf that could not be drawn is not a
     // refresh that succeeded, whatever the coordinators managed.
-    trouble = error.message || "Offline storage is unavailable.";
+    trouble = error.message || t("Offline storage is unavailable.");
     message(trouble, true);
     void syncRetryVisibility();
   }

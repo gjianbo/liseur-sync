@@ -167,6 +167,11 @@ await S('Log.enable');
 await S('Network.enable');
 const [name, value] = cookie.split('=');
 await S('Network.setCookie', { name, value, domain: host.split(':')[0], path: '/' });
+// This harness checks English captions. Keep the host browser's
+// preferences out of those assertions, including the detached handoff.
+await S('Network.setCookie', {
+  name: 'liseur_ui', value: 'lang-en', domain: host.split(':')[0], path: '/',
+});
 
 if (liveMode) {
   await S('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
@@ -1850,7 +1855,7 @@ check('no console errors', unexpected.length === 0);
 // theme, and the status bar follows the palette. The cookie is the only
 // thing the two surfaces share, so it is set here and the book reopened.
 await evalIn(`localStorage.removeItem('liseur.reader.settings');
-  document.cookie = 'liseur_ui=dark.grid;path=/'; true`);
+  document.cookie = 'liseur_ui=dark.grid.lang-en;path=/'; true`);
 await S('Page.navigate', { url });
 await waitFor(`document.body.dataset.readerTheme === 'dark'`,
   'the reader to open in the app\'s dark theme');
@@ -1859,7 +1864,7 @@ const inheritedMeta = await evalIn(
 check('an unsaved reader follows the dark app theme',
   inheritedMeta === '#18181a', String(inheritedMeta));
 await evalIn(`localStorage.removeItem('liseur.reader.settings');
-  document.cookie = 'liseur_ui=light.grid;path=/'; true`);
+  document.cookie = 'liseur_ui=light.grid.lang-en;path=/'; true`);
 
 ws.close();
 await finish(fail.length ? 1 : 0);

@@ -1,3 +1,7 @@
+import "./i18n.js";
+
+const t = globalThis.liseurT ?? ((key) => key);
+
 import { EpubNavigator, Publication, Manifest, Locator, setScriptNonce } from "./vendor/readium/readium.js";
 import * as CFI from "./vendor/foliate/epubcfi.js";
 import { ReaderPublication, publicationHref, imageSpineTypes } from "./reader-publication.js";
@@ -44,12 +48,12 @@ export class ReaderEngine extends HTMLElement {
   async open({ request, current, bookID }) {
     this.request = request;
     const response = await request("v1/books/" + encodeURIComponent(bookID) + "/publication/manifest.json");
-    if (!response.ok) throw Error("This publication could not be opened.");
+    if (!response.ok) throw Error(t("This publication could not be opened."));
     const raw = await response.json();
-    if (!current(response)) throw Error("The reader credential changed. Open the book again.");
+    if (!current(response)) throw Error(t("The reader credential changed. Open the book again."));
     const positionLink = raw.links.find(link => relations(link).includes("http://readium.org/position-list"));
     const packageLink = raw.links.find(link => relations(link).includes("package"));
-    if (!positionLink || !packageLink) throw Error("The publication has no positions or package document.");
+    if (!positionLink || !packageLink) throw Error(t("The publication has no positions or package document."));
     const prefix = packageLink.href.slice(0, packageLink.href.indexOf("/resources/") + 11);
     // The publication path names the exact bytes being read:
     // /v1/books/<id>/publication/<sha256>/resources/... . That digest is
@@ -62,9 +66,9 @@ export class ReaderEngine extends HTMLElement {
     this.editionSHA = /\/publication\/([0-9a-f]{64})\/resources\//.exec(prefix)?.[1] || "";
     const packageHref = packageLink.href.slice(prefix.length);
     const positionResponse = await request(positionLink.href.replace(/^\//, ""));
-    if (!positionResponse.ok) throw Error("Publication positions could not be loaded.");
+    if (!positionResponse.ok) throw Error(t("Publication positions could not be loaded."));
     const list = await positionResponse.json();
-    if (!current(positionResponse)) throw Error("The reader credential changed. Open the book again.");
+    if (!current(positionResponse)) throw Error(t("The reader credential changed. Open the book again."));
     const normalize = value => {
       if (!value || typeof value !== "object") return;
       if (typeof value.href === "string" && value.href.startsWith(prefix)) value.href = value.href.slice(prefix.length);
@@ -72,7 +76,7 @@ export class ReaderEngine extends HTMLElement {
     };
     normalize(raw); normalize(list);
     this.positionList = (list.positions || []).map(value => Locator.deserialize(value));
-    if (!this.positionList.length || this.positionList.some(value => !value)) throw Error("The publication has no usable positions.");
+    if (!this.positionList.length || this.positionList.some(value => !value)) throw Error(t("The publication has no usable positions."));
     this.resources = new ReaderPublication({ request, current, prefix: prefix.replace(/^\//, ""), manifest: raw, packageHref });
     // Readium's frame builder only routes a spine item through our fetcher
     // when its type says HTML; an SVG or bitmap spine item is otherwise
@@ -85,7 +89,7 @@ export class ReaderEngine extends HTMLElement {
     const forReadium = { ...raw, readingOrder: raw.readingOrder.map(link =>
       imageSpineTypes.has(link.type) ? { ...link, type: "application/xhtml+xml" } : link) };
     const manifest = Manifest.deserialize(forReadium);
-    if (!manifest) throw Error("Invalid publication manifest.");
+    if (!manifest) throw Error(t("Invalid publication manifest."));
     // A local virtual base makes Readium's link resolution deterministic. All
     // actual requests use ReaderPublication, and all rendered assets are blobs.
     manifest.setSelfLink(new URL("publication/manifest.json", location.href).href);
@@ -102,7 +106,7 @@ export class ReaderEngine extends HTMLElement {
     if (this.fixed) for (const section of this.book.sections) section.compressedSize = 1;
     this.sectionPositions = this.book.sections.map(section => this.positionList.filter(p => p.href === section.id));
     const nonce = document.querySelector('script[type="module"][nonce]')?.nonce;
-    if (!nonce) throw Error("The reader's script policy is missing.");
+    if (!nonce) throw Error(t("The reader's script policy is missing."));
     setScriptNonce(nonce);
   }
 
@@ -308,7 +312,7 @@ export class ReaderEngine extends HTMLElement {
     const item = [...this.packageDocument.querySelectorAll("manifest > item")].find(el => el.getAttribute("id") === id);
     const href = item && publicationHref(item.getAttribute("href"), this.packageHref);
     const resolvedHref = href && (this.resources.resolveKey(href.split("#")[0]) ?? href.split("#")[0]);
-    if (!resolvedHref) throw Error("The saved CFI does not name a chapter.");
+    if (!resolvedHref) throw Error(t("The saved CFI does not name a chapter."));
     return { href: resolvedHref, parsed };
   }
 
@@ -336,10 +340,10 @@ export class ReaderEngine extends HTMLElement {
     if (typeof target === "string") {
       const href = target.startsWith("epubcfi(") ? this.cfiHref(target).href : target.split("#")[0];
       const index = this.book.sections.findIndex(s => s.id === href);
-      if (index < 0) throw Error("The saved position does not name a chapter.");
+      if (index < 0) throw Error(t("The saved position does not name a chapter."));
       return { index, target };
     }
-    throw Error("Invalid reading position.");
+    throw Error(t("Invalid reading position."));
   }
 
   async cfiLocator(value) {
@@ -363,7 +367,7 @@ export class ReaderEngine extends HTMLElement {
   getCFIForRange(doc, range) {
     const href = doc?.documentElement?.dataset?.readerHref;
     const index = this.book.sections.findIndex(section => section.id === href);
-    if (index < 0) throw Error("The selected text is not in a reading section.");
+    if (index < 0) throw Error(t("The selected text is not in a reading section."));
     // The package spine includes non-linear items omitted from reading order.
     const item = [...this.packageDocument.querySelectorAll("manifest > item")].find(el => {
       const path = publicationHref(el.getAttribute("href"), this.packageHref)?.split("#")[0];
@@ -371,7 +375,7 @@ export class ReaderEngine extends HTMLElement {
     });
     const itemref = item && [...this.packageDocument.querySelectorAll("spine > itemref")]
       .find(el => el.getAttribute("idref") === item.getAttribute("id"));
-    if (!itemref) throw Error("The selected text has no package spine item.");
+    if (!itemref) throw Error(t("The selected text has no package spine item."));
     return CFI.joinIndir(CFI.fromElements([itemref])[0], CFI.fromRange(range));
   }
 
@@ -380,7 +384,7 @@ export class ReaderEngine extends HTMLElement {
     if (resolved.locator) return resolved.locator;
     if (resolved.target?.startsWith("epubcfi(")) return this.cfiLocator(resolved.target);
     const section = this.book.sections[resolved.index];
-    if (!section) throw Error("Unknown reading section.");
+    if (!section) throw Error(t("Unknown reading section."));
     const fragment = resolved.target?.split("#").slice(1).join("#");
     return Locator.deserialize({ href: section.id, type: "application/xhtml+xml", locations: {
       progression: finite(resolved.anchor) ? resolved.anchor : 0,
@@ -389,7 +393,7 @@ export class ReaderEngine extends HTMLElement {
   }
 
   navigate(locator) {
-    return new Promise((resolve, reject) => this.navigator.go(locator, false, ok => ok ? resolve() : reject(Error("The saved position could not be reached."))));
+    return new Promise((resolve, reject) => this.navigator.go(locator, false, ok => ok ? resolve() : reject(Error(t("The saved position could not be reached.")))));
   }
   async goTo(target) { return this.navigate(await this.targetLocator(target)); }
   goToFraction(fraction) { return this.goTo({ fraction }); }

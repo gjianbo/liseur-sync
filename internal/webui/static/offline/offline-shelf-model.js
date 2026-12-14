@@ -1,12 +1,18 @@
+const t = globalThis.liseurT ?? ((key, ...args) => {
+  let i = 0;
+  return String(key).replace(/%%|%[sd]/g, (m) =>
+    m === "%%" ? "%" : i < args.length ? String(args[i++]) : m);
+});
+
 // What the offline shelf says about a saved book, and what it takes to
 // forget one. Kept apart from the page so the renderer stays a renderer
 // and these rules can be exercised without a DOM.
 
-const savedDate = new Intl.DateTimeFormat(undefined, {
+const savedDate = new Intl.DateTimeFormat(globalThis.document?.documentElement.lang || undefined, {
   month: "short", day: "numeric", year: "numeric",
 });
 
-export const OFFLINE_NOTE = "You're offline, your library will be back when you reconnect.";
+export const OFFLINE_NOTE = t("You're offline, your library will be back when you reconnect.");
 
 /** Whether the header may offer the online library at all. */
 export function networkPresentation(online) {
@@ -21,7 +27,7 @@ export function networkPresentation(online) {
 export function titleFor(snapshot) {
   const title = typeof snapshot?.title === "string" && snapshot.title.trim()
     ? snapshot.title.trim()
-    : "Untitled book";
+    : t("Untitled book");
   return title;
 }
 
@@ -42,7 +48,7 @@ export function coverSource(snapshot) {
 
 export function formatLabel(snapshot) {
   const type = typeof snapshot?.mediaType === "string" ? snapshot.mediaType : "";
-  return type.startsWith("audio/") ? "Audiobook" : "Ebook";
+  return type.startsWith("audio/") ? t("Audiobook") : t("Ebook");
 }
 
 /** Zero is "unknown", not "zero bytes": older copies recorded no size. */
@@ -62,8 +68,8 @@ export function sizeLabel(bytes) {
 
 export function savedLabel(snapshot) {
   const stamp = Number(snapshot?.readyAt || snapshot?.createdAt || 0);
-  if (!stamp) return "Saved on this device";
-  return `Saved ${savedDate.format(new Date(stamp))}`;
+  if (!stamp) return t("Saved on this device");
+  return t("Saved %s", savedDate.format(new Date(stamp)));
 }
 
 export function progressFor(snapshot) {
@@ -83,7 +89,7 @@ export function progressClass(progress) {
 }
 
 export function progressLabel(progress) {
-  return progress >= 1 ? "Finished" : `${Math.round(progress * 100)}% read`;
+  return progress >= 1 ? t("Finished") : t("%s%% read", Math.round(progress * 100));
 }
 
 /**

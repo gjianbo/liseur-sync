@@ -1,3 +1,7 @@
+import "./i18n.js";
+
+const t = globalThis.liseurT ?? ((key) => key);
+
 import { decodeText, publicationHref } from "./reader-publication.js";
 import { latestReadablePosition, mergeFurthest } from "./reader-sync.js";
 
@@ -51,15 +55,15 @@ export function snapshotKey({ partition, account, bookID, digest, generation }) 
 function requestResult(request) {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new OfflineStorageError("IndexedDB request failed."));
+    request.onerror = () => reject(request.error || new OfflineStorageError(t("IndexedDB request failed.")));
   });
 }
 
 function transactionDone(transaction) {
   return new Promise((resolve, reject) => {
     transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error || new OfflineStorageError("IndexedDB transaction failed."));
-    transaction.onabort = () => reject(transaction.error || new OfflineStorageError("IndexedDB transaction was aborted."));
+    transaction.onerror = () => reject(transaction.error || new OfflineStorageError(t("IndexedDB transaction failed.")));
+    transaction.onabort = () => reject(transaction.error || new OfflineStorageError(t("IndexedDB transaction was aborted.")));
   });
 }
 
@@ -70,10 +74,10 @@ function transactionWork(db, stores, mode, work) {
     let failure = null;
     tx.oncomplete = () => resolve(result);
     tx.onerror = () => {
-      if (!failure) failure = tx.error || new OfflineStorageError("IndexedDB transaction failed.");
+      if (!failure) failure = tx.error || new OfflineStorageError(t("IndexedDB transaction failed."));
     };
     tx.onabort = () => reject(failure || tx.error ||
-      new OfflineStorageError("IndexedDB transaction was aborted."));
+      new OfflineStorageError(t("IndexedDB transaction was aborted.")));
     const fail = error => {
       failure = error;
       tx.abort();
@@ -88,7 +92,7 @@ function transactionWork(db, stores, mode, work) {
 
 export function openOfflineDB() {
   if (!globalThis.indexedDB) {
-    return Promise.reject(new OfflineStorageError("Offline storage is unavailable in this browser.", "unsupported"));
+    return Promise.reject(new OfflineStorageError(t("Offline storage is unavailable in this browser."), "unsupported"));
   }
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(OFFLINE_DB_NAME, OFFLINE_DB_VERSION);
@@ -124,7 +128,7 @@ export function openOfflineDB() {
       }
     };
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new OfflineStorageError("Could not open offline storage."));
+    request.onerror = () => reject(request.error || new OfflineStorageError(t("Could not open offline storage.")));
   });
 }
 
@@ -187,7 +191,7 @@ export async function setActiveAccount(partition, account, expectedEpoch) {
     request.onsuccess = () => {
       const old = request.result;
       if (expectedEpoch !== undefined && (old?.epoch || null) !== expectedEpoch) {
-        fail(new OfflineStorageError("The offline account changed while signing in.", "auth"));
+        fail(new OfflineStorageError(t("The offline account changed while signing in."), "auth"));
         return;
       }
       const record = { key: partition, partition, account,
@@ -219,7 +223,7 @@ export async function accountContext(partition, account) {
   return withDB(async db => {
     const record = await requestResult(db.transaction(ACCOUNTS).objectStore(ACCOUNTS).get(partition));
     if (!record?.epoch || record.account !== account)
-      throw new OfflineStorageError("This offline account is no longer active.", "auth");
+      throw new OfflineStorageError(t("This offline account is no longer active."), "auth");
     return { partition, account, epoch: record.epoch };
   });
 }
@@ -231,7 +235,7 @@ function guardedWork(db, stores, context, work) {
       request.onsuccess = () => {
         if (!context.epoch || request.result?.epoch !== context.epoch ||
             request.result?.account !== context.account) {
-          fail(new OfflineStorageError("This offline account is no longer active.", "auth"));
+          fail(new OfflineStorageError(t("This offline account is no longer active."), "auth"));
           return;
         }
         try { work(tx, set, fail); } catch (error) { fail(error); }
@@ -245,12 +249,12 @@ export async function assertOfflineContext(context) {
 
 export function claimOfflineReader(context, bookID) {
   if (!globalThis.navigator?.locks)
-    return Promise.reject(new OfflineStorageError("This browser cannot safely claim an offline reading session."));
+    return Promise.reject(new OfflineStorageError(t("This browser cannot safely claim an offline reading session.")));
   return new Promise((resolve, reject) => {
     navigator.locks.request("offline-reader:" + keyForCheckpoint({ ...context, bookID }),
       { ifAvailable: true }, lock => {
         if (!lock) {
-          reject(new OfflineStorageError("This book is already open in another tab."));
+          reject(new OfflineStorageError(t("This book is already open in another tab.")));
           return;
         }
         return new Promise(release => resolve(release));
@@ -280,7 +284,7 @@ export async function saveReadingPosition({
   requireSnapshot = true,
 } = {}) {
   if (!partition || !account || !bookID || !op?.op_id)
-    throw new OfflineStorageError("A reading position needs an account, book and operation.");
+    throw new OfflineStorageError(t("A reading position needs an account, book and operation."));
   workID = workID || op.work_id || "";
   return withDB(async db => {
     try {
@@ -292,7 +296,7 @@ export async function saveReadingPosition({
             .filter(value => value.state === "ready")
             .sort((a, b) => (b.readyAt || 0) - (a.readyAt || 0))[0];
           if (!current && requireSnapshot) {
-            fail(new OfflineStorageError("This book is not available offline.", "missing"));
+            fail(new OfflineStorageError(t("This book is not available offline."), "missing"));
             return;
           }
           const device = deviceID || current?.deviceID || "";
@@ -306,7 +310,7 @@ export async function saveReadingPosition({
             const existing = records.find(row => row.kind === "position" && row.id === op.op_id);
             if (existing) {
               if (JSON.stringify(existing.payload) !== JSON.stringify(op))
-                fail(new OfflineStorageError("A queued position cannot change its payload.", "conflict"));
+                fail(new OfflineStorageError(t("A queued position cannot change its payload."), "conflict"));
               return;
             }
             // Wall clocks can move backwards and two page turns can share a
@@ -520,7 +524,7 @@ export async function saveOfflineSessionCheckpoint({
   partition = storagePartition(), account, epoch, bookID, checkpoint,
 } = {}) {
   if (!partition || !account || !bookID || !checkpoint?.id)
-    throw new OfflineStorageError("An offline session checkpoint is incomplete.");
+    throw new OfflineStorageError(t("An offline session checkpoint is incomplete."));
   return withDB(async db => {
     await guardedWork(db, [CHECKPOINTS, OUTBOX], { partition, account, epoch }, tx => {
       const finalized = tx.objectStore(OUTBOX).get(
@@ -567,9 +571,9 @@ export async function finishOfflineSession({
   partition = storagePartition(), account, epoch, deviceID, bookID, payload,
 } = {}) {
   if (!partition || !account || !bookID || !payload?.session_id)
-    throw new OfflineStorageError("An offline session payload is incomplete.");
+    throw new OfflineStorageError(t("An offline session payload is incomplete."));
   const fingerprint = await sha256(new TextEncoder().encode(JSON.stringify(payload)));
-  if (!fingerprint) throw new OfflineStorageError("Session identity hashing is unavailable.");
+  if (!fingerprint) throw new OfflineStorageError(t("Session identity hashing is unavailable."));
   return withDB(async db => {
     try {
       await guardedWork(db, [OUTBOX, CHECKPOINTS], { partition, account, epoch }, (tx, _, fail) => {
@@ -580,7 +584,7 @@ export async function finishOfflineSession({
           if (request.result && (request.result.fingerprint
             ? request.result.fingerprint !== fingerprint
             : JSON.stringify(request.result.payload) !== JSON.stringify(payload))) {
-            fail(new OfflineStorageError("A finalized session cannot be changed.", "conflict"));
+            fail(new OfflineStorageError(t("A finalized session cannot be changed."), "conflict"));
             return;
           }
           if (!request.result) outbox.put({
@@ -613,7 +617,7 @@ export async function queueOfflineAct({
   partition = storagePartition(), account, epoch, deviceID, bookID, op,
 } = {}) {
   if (!partition || !account || !bookID || !op?.op_id || !op?.work_id)
-    throw new OfflineStorageError("A reading status act needs an account, book and operation.");
+    throw new OfflineStorageError(t("A reading status act needs an account, book and operation."));
   return withDB(async db => {
     try {
       await guardedWork(db, [OUTBOX], { partition, account, epoch }, (tx, _, fail) => {
@@ -627,7 +631,7 @@ export async function queueOfflineAct({
             id: op.op_id, payload: op, state: "pending", createdAt: Date.now(), attempts: 0,
           });
         };
-        request.onerror = () => fail(new OfflineStorageError("Could not queue a reading status act."));
+        request.onerror = () => fail(new OfflineStorageError(t("Could not queue a reading status act.")));
       });
     } catch (error) {
       if (quotaError(error)) throw new OfflineQuotaError();
@@ -718,10 +722,10 @@ export async function queueOfflineAnnotation({
   partition = storagePartition(), account, epoch, deviceID, bookID, annotation, payload, queueID = randomGeneration(),
 } = {}) {
   if (!partition || !account || !bookID || !annotation?.id || !payload)
-    throw new OfflineStorageError("An offline annotation is incomplete.");
+    throw new OfflineStorageError(t("An offline annotation is incomplete."));
   return withDB(async db => {
     if (payload.method === "write" && annotation.kind === "note" && !annotation.body?.trim())
-      throw new OfflineStorageError("A note requires a body.", "invalid");
+      throw new OfflineStorageError(t("A note requires a body."), "invalid");
     await guardedWork(db, [ANNOTATIONS, OUTBOX], { partition, account, epoch }, tx => {
       const outbox = tx.objectStore(OUTBOX);
       let predecessor = false;
@@ -1078,11 +1082,11 @@ export async function reconcileOfflineBook(context, book, request, current = () 
   const [positions, annotations] = await Promise.all([
     request(base + "/positions?limit=20"), request(base + "/annotations"),
   ]);
-  if (!positions.ok || !annotations.ok) throw new OfflineStorageError("Reading state could not be refreshed.");
+  if (!positions.ok || !annotations.ok) throw new OfflineStorageError(t("Reading state could not be refreshed."));
   const [positionData, annotationData] = await Promise.all([positions.json(), annotations.json()]);
-  if (!current(positions) || !current(annotations)) throw new OfflineStorageError("The reading credential changed.", "auth");
+  if (!current(positions) || !current(annotations)) throw new OfflineStorageError(t("The reading credential changed."), "auth");
   if (!Array.isArray(positionData.ops) || !Array.isArray(annotationData.annotations))
-    throw new OfflineStorageError("The reading state response is incomplete.");
+    throw new OfflineStorageError(t("The reading state response is incomplete."));
   const floor = floorOf(positionData.furthest_floor);
   await observeReadingPositions({
     ...context, deviceID: book.deviceID, bookID: book.bookID, workID: book.workID,
@@ -1237,33 +1241,33 @@ export function buildPublicationPlan(manifest, {
   const positionLink = (manifest.links || []).find(link =>
     (Array.isArray(link.rel) ? link.rel : [link.rel]).includes("http://readium.org/position-list"));
   if (!packageLink || !positionLink || typeof manifestURL !== "string") {
-    throw new OfflineStorageError("The publication has no complete resource graph.", "invalid-publication");
+    throw new OfflineStorageError(t("The publication has no complete resource graph."), "invalid-publication");
   }
   const transportURL = href => publicationTransportURL(href, manifestURL);
   const packageURL = new URL(transportURL(packageLink.href));
   const resourcesMarker = "/resources/";
   const marker = packageURL.pathname.indexOf(resourcesMarker);
   if (marker < 0 || packageURL.search || packageURL.origin !== new URL(manifestURL).origin) {
-    throw new OfflineStorageError("The publication resource prefix is invalid.", "invalid-publication");
+    throw new OfflineStorageError(t("The publication resource prefix is invalid."), "invalid-publication");
   }
   const resourcePrefix = packageURL.pathname.slice(0, marker + resourcesMarker.length);
   const digestMatch = packageURL.pathname.match(/\/publication\/([^/]+)\/resources\//);
   const digest = digestMatch?.[1] || "";
   if (!digest || (expectedDigest && digest !== expectedDigest)) {
-    throw new OfflineStorageError("The publication changed while it was being downloaded.", "changed");
+    throw new OfflineStorageError(t("The publication changed while it was being downloaded."), "changed");
   }
   const packageHref = resourcePath(packageURL.href, resourcePrefix);
   const positionURL = new URL(transportURL(positionLink.href));
   if (!packageHref || positionURL.origin !== packageURL.origin || positionURL.search ||
       !positionURL.pathname.endsWith(`/publication/${digest}/positions.json`)) {
-    throw new OfflineStorageError("The publication links are invalid.", "invalid-publication");
+    throw new OfflineStorageError(t("The publication links are invalid."), "invalid-publication");
   }
   const resources = new Map();
   const add = (href, type) => {
     const key = resourcePath(href, resourcePrefix);
     if (!key) {
       if (href.startsWith("data:") || href.startsWith("#")) return;
-      throw new OfflineStorageError("The publication contains a non-local resource link.", "invalid-publication");
+      throw new OfflineStorageError(t("The publication contains a non-local resource link."), "invalid-publication");
     }
     resources.set(key, { href: key, type: type || "application/octet-stream" });
   };
@@ -1454,7 +1458,7 @@ async function putStagedResource(context, snapshotKeyValue, resource) {
         request.onsuccess = () => {
           const snapshot = request.result;
           if (!snapshot || snapshot.state !== "staging") {
-            fail(new OfflineStorageError("The download was cancelled."));
+            fail(new OfflineStorageError(t("The download was cancelled.")));
             return;
           }
           if (!snapshot.resourceHrefs.includes(resource.href))
@@ -1487,7 +1491,7 @@ async function updateStagingManifest(context, snapshotKeyValue, manifest) {
       request.onsuccess = () => {
         const snapshot = request.result;
         if (!snapshot || snapshot.state !== "staging") {
-          fail(new OfflineStorageError("The download was cancelled."));
+          fail(new OfflineStorageError(t("The download was cancelled.")));
           return;
         }
         snapshot.manifest = manifest;
@@ -1522,7 +1526,7 @@ async function commitSnapshot(context, snapshotKeyValue) {
       currentRequest.onsuccess = () => {
         const current = currentRequest.result;
         if (!current || current.state !== "staging") {
-          fail(new OfflineStorageError("The download was cancelled."));
+          fail(new OfflineStorageError(t("The download was cancelled.")));
           return;
         }
         const readyRequest = snapshots.index("ready").getAll([
@@ -1680,14 +1684,14 @@ export async function downloadPublication({
   concurrency = 4,
   onProgress = () => {},
 } = {}) {
-  if (!request || !account || !bookID) throw new OfflineStorageError("A publication download needs an account and book.");
+  if (!request || !account || !bookID) throw new OfflineStorageError(t("A publication download needs an account and book."));
   const context = { partition, account, epoch };
   await assertOfflineContext(context);
   const manifestPath = `v1/books/${encodeURIComponent(bookID)}/publication/manifest.json`;
   const manifestResponse = await request(manifestPath, { signal });
-  if (!manifestResponse.ok) throw new OfflineStorageError("The publication manifest could not be downloaded.", "download");
+  if (!manifestResponse.ok) throw new OfflineStorageError(t("The publication manifest could not be downloaded."), "download");
   const manifest = await manifestResponse.json();
-  if (!current(manifestResponse)) throw new OfflineStorageError("The reading credential changed.", "auth");
+  if (!current(manifestResponse)) throw new OfflineStorageError(t("The reading credential changed."), "auth");
   const plan = buildPublicationPlan(manifest, {
     manifestURL: manifestResponse.url ||
       new URL(manifestPath, new URL(deploymentPrefix(), location.href)).href,
@@ -1729,14 +1733,14 @@ export async function downloadPublication({
         if (!response.ok || !current(response) ||
             (response.url && new URL(response.url).href !==
               new URL(plan.resourcePrefix + entry.href, plan.manifestURL).href)) {
-          throw new OfflineStorageError("A publication resource could not be downloaded.", "download");
+          throw new OfflineStorageError(t("A publication resource could not be downloaded."), "download");
         }
         const bytes = new Uint8Array(await response.arrayBuffer());
         const length = response.headers?.get("Content-Length");
         // Fetch decodes compressed bodies but retains their encoded length.
         const encoding = response.headers?.get("Content-Encoding")?.trim().toLowerCase();
         if ((!encoding || encoding === "identity") && length && Number(length) !== bytes.byteLength) {
-          throw new OfflineStorageError("A publication resource was truncated.", "download");
+          throw new OfflineStorageError(t("A publication resource was truncated."), "download");
         }
         return {
           ...entry,

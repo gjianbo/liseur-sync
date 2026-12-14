@@ -48,17 +48,19 @@ func (s *Server) handleReaderPage(w http.ResponseWriter, r *http.Request, a stor
 		// from the same route, so this link never 404s.
 		IconURL:     prefix + "books/" + escaped + "/cover?size=icon",
 		ScriptNonce: nonce,
+		Lang:        langOf(r),
 	}, csrfFor(a)).Render(r.Context(), w)
 }
 
 func (s *Server) handleOfflineReaderPage(w http.ResponseWriter, r *http.Request) {
 	nonce := setReaderPolicy(w, "")
-	readerPage(offlineReaderView(nonce), "").Render(r.Context(), w)
+	readerPage(offlineReaderView(langFromURL(r), nonce), "").Render(r.Context(), w)
 }
 
-func offlineReaderView(nonce string) ReaderView {
+func offlineReaderView(l Lang, nonce string) ReaderView {
 	return ReaderView{
-		Title:        "Offline reader",
+		Title:        l.T("Offline reader"),
+		Lang:         l,
 		BackURL:      "../",
 		StaticBase:   "../assets/",
 		IconFallback: "../icon.svg",

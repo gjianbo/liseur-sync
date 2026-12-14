@@ -1,10 +1,14 @@
 package webui
 
 import (
+	"encoding/json"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -184,6 +188,29 @@ func TestChoosingTheBrowserAgainClearsTheChoice(t *testing.T) {
 
 // An unknown token is user input, not a language: it must not clear the
 // theme or break the page.
+func TestSettingsCanPinTheCurrentBrowserLanguage(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/ui/settings", nil)
+	req.Header.Set("Accept-Language", "zh-CN")
+	var body strings.Builder
+	u := uiCtx(req, &store.User{})
+	if err := settingsProfileBody("", u, "", settingsView{}).Render(t.Context(), &body); err != nil {
+		t.Fatal(err)
+	}
+	buttons := regexp.MustCompile(`<button[^>]*name="lang"[^>]*>`).FindAllString(body.String(), -1)
+	var auto, chinese string
+	for _, button := range buttons {
+		if strings.Contains(button, `value="auto"`) {
+			auto = button
+		}
+		if strings.Contains(button, `value="zh-Hans"`) {
+			chinese = button
+		}
+	}
+	if !strings.Contains(auto, "disabled") || chinese == "" || strings.Contains(chinese, "disabled") {
+		t.Fatalf("automatic mode must let the user choose Chinese explicitly: %q", buttons)
+	}
+}
+
 func TestAnUnknownLanguageTokenFallsBackToTheBrowser(t *testing.T) {
 	ts, _ := testServer(t)
 	cookie := loginCookie(t, ts)
@@ -290,7 +317,7 @@ func TestDateLayoutsFollowTheLanguage(t *testing.T) {
 // (or the other way round). This pins the whole sentence.
 func TestScanNoticeIsAllChinese(t *testing.T) {
 	quiet := langZH.T("Catalog is up to date.")
-	if got := scanNotice(langZH, store.ReconcileResult{}, quiet); got != "扫描完成。目录已是最新。" {
+	if got := scanNotice(langZH, store.ReconcileResult{}, quiet); got != "扫描完成。书库已是最新。" {
 		t.Errorf("an unchanged pass said %q", got)
 	}
 	got := scanNotice(langZH, store.ReconcileResult{Added: 3, Missing: 1}, "")
@@ -299,5 +326,216 @@ func TestScanNoticeIsAllChinese(t *testing.T) {
 	}
 	if strings.ContainsAny(got, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") {
 		t.Errorf("a Chinese notice carries English: %q", got)
+	}
+}
+
+// Every key the scripts ask for has to be in the catalog, or the page
+// ships a JSON object that is missing the one string that script needs
+// and the reader sees English in the middle of a Chinese page. The
+// list cannot be derived from the JS at build time, so it is checked.
+func TestJavaScriptKeysAreTranslated(t *testing.T) {
+	for _, key := range jsKeys {
+		if _, ok := zhMessages[key]; !ok {
+			t.Errorf("script key %q has no Chinese", key)
+		}
+	}
+	// And the JSON a Chinese page carries has to actually contain
+	// them, with the verbs intact.
+	var got map[string]string
+	if err := json.Unmarshal([]byte(langZH.jsCatalog()), &got); err != nil {
+		t.Fatalf("the Chinese catalog is not valid JSON: %v", err)
+	}
+	if len(got) != len(jsKeys) {
+		t.Errorf("the catalog carries %d of %d script keys", len(got), len(jsKeys))
+	}
+	for _, key := range jsKeys {
+		if got[key] == "" {
+			t.Errorf("script key %q is empty in the catalog", key)
+		}
+	}
+	if en := langEN.jsCatalog(); en != "{}" {
+		t.Errorf("an English page ships %q instead of an empty catalog", en)
+	}
+}
+
+// jsKeys is written by hand, and TestJavaScriptKeysAreTranslated only
+// proves it is translated — not that it is complete. A script that
+// called t("Something new") without the key being listed would show
+// English in the middle of a Chinese page and no test would notice.
+// This reads the scripts and asks for the reverse direction: everything
+// a t() call names has to be in the list.
+func TestEveryScriptKeyIsListed(t *testing.T) {
+	listed := make(map[string]bool, len(jsKeys))
+	for _, key := range jsKeys {
+		listed[key] = true
+	}
+	files, err := filepath.Glob(filepath.Join("static", "*.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	offlineFiles, err := filepath.Glob(filepath.Join("static", "offline", "*.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = append(files, offlineFiles...)
+	// Vendored code speaks for itself and is never translated.
+	skip := map[string]bool{"htmx.min.js": true}
+	seen := 0
+	for _, file := range files {
+		if skip[filepath.Base(file)] {
+			continue
+		}
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range scriptTranslateKeys(string(src)) {
+			seen++
+			if !listed[key] {
+				t.Errorf("%s calls t(%q) but jsKeys does not list it", filepath.Base(file), key)
+			}
+		}
+	}
+	if seen == 0 {
+		t.Fatal("no t() calls found at all; the scanner stopped matching the scripts")
+	}
+	shell, err := os.ReadFile(filepath.Join("static", "offline", "shell.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attributes := regexp.MustCompile(`data-i18n-(?:text|aria)="([^"]+)"`)
+	for _, match := range attributes.FindAllStringSubmatch(string(shell), -1) {
+		if key := html.UnescapeString(match[1]); !listed[key] {
+			t.Errorf("offline shell uses %q but jsKeys does not list it", key)
+		}
+	}
+}
+
+// scriptTranslateKeys returns every string literal inside a t( … )
+// call, not just the first argument.
+//
+// The difference matters: t(ok ? "A" : "B", n) keeps both keys behind a
+// ternary, and a plain `t("…")` regex would miss them. That is exactly
+// how "Page %s of %s" once reached a browser untranslated while every
+// test passed.
+func scriptTranslateKeys(src string) []string {
+	isIdent := func(c byte) bool {
+		return c == '_' || c == '$' ||
+			(c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+	}
+	var keys []string
+	for i := 0; i+1 < len(src); i++ {
+		if src[i] != 't' || src[i+1] != '(' {
+			continue
+		}
+		if i > 0 && (isIdent(src[i-1]) || src[i-1] == '.') {
+			continue
+		}
+		depth := 0
+		for j := i + 1; j < len(src); j++ {
+			switch src[j] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 {
+					j = len(src)
+				}
+			case '"', '\'':
+				quote := src[j]
+				var b strings.Builder
+				k := j + 1
+				for ; k < len(src); k++ {
+					if src[k] == '\\' && k+1 < len(src) {
+						b.WriteByte(src[k])
+						k++
+						b.WriteByte(src[k])
+						continue
+					}
+					if src[k] == quote {
+						break
+					}
+					b.WriteByte(src[k])
+				}
+				keys = append(keys, strings.ReplaceAll(b.String(), `\"`, `"`))
+				j = k
+			case '`':
+				k := j + 1
+				for ; k < len(src); k++ {
+					if src[k] == '\\' {
+						k++
+						continue
+					}
+					if src[k] == '`' {
+						break
+					}
+				}
+				j = k
+			}
+		}
+	}
+	return keys
+}
+
+// The catalog travels inside an HTML attribute, so it must not carry the
+// characters that would end a tag or a script if anybody ever moved it
+// into one. json.Marshal escapes them; this pins that it is still the
+// marshal that does.
+func TestTheJavaScriptCatalogCannotBreakOutOfMarkup(t *testing.T) {
+	payload := langZH.jsCatalog()
+	for _, bad := range []string{"<", ">", "&"} {
+		if strings.Contains(payload, bad) {
+			t.Errorf("the catalog carries a raw %q", bad)
+		}
+	}
+	// Quotes are structural in JSON; the attribute is what escapes them.
+	if !strings.HasPrefix(payload, "{") {
+		t.Error("the catalog does not look like a JSON object")
+	}
+}
+
+// The reader draws its own document, so it has to be told the language
+// separately from the shell — and its scripts read the catalog from the
+// page, which means the page has to carry it.
+func TestTheReaderPageIsDrawnInTheChosenLanguage(t *testing.T) {
+	render := func(l Lang) string {
+		var b strings.Builder
+		if err := readerPage(ReaderView{Lang: l, Title: "T"}, "").Render(t.Context(), &b); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+
+	zh := render(langZH)
+	if !strings.Contains(zh, `<html lang="zh-Hans"`) {
+		t.Error("the reader did not declare the chosen language")
+	}
+	for _, want := range []string{"目录", "阅读设置", "留在这里", "有声书播放器", "播放或暂停有声书"} {
+		if !strings.Contains(zh, want) {
+			t.Errorf("the Chinese reader is missing %q", want)
+		}
+	}
+	// The scripts get their strings from this attribute: the English
+	// key and its Chinese, JSON-escaped into the attribute by templ.
+	if !strings.Contains(zh, "data-i18n=") ||
+		!strings.Contains(zh, "Save offline") ||
+		!strings.Contains(zh, "保存到离线") {
+		t.Error("the reader page does not carry the script catalog")
+	}
+	if strings.Contains(zh, ">Try again</button>") {
+		t.Error("an English label survived into the Chinese reader")
+	}
+
+	en := render(langEN)
+	if !strings.Contains(en, `<html lang="en"`) {
+		t.Error("the English reader did not declare English")
+	}
+	for _, want := range []string{"Try again", "Reader settings", "data-i18n=\"{}\""} {
+		if !strings.Contains(en, want) {
+			t.Errorf("the English reader is missing %q", want)
+		}
+	}
+	if strings.Contains(en, "有声书播放器") {
+		t.Error("a Chinese label survived into the English reader")
 	}
 }

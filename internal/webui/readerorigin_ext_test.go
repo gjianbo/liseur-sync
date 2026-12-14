@@ -82,7 +82,7 @@ func wholeServer(t *testing.T, f *booksFixture, ts *httptest.Server, readerOrigi
 // ask sends a request to ts pretending it arrived at host, which is the
 // only way one test process can be two origins.
 func ask(
-	t *testing.T, ts *httptest.Server, method, host, path string, cookie *http.Cookie,
+	t *testing.T, ts *httptest.Server, method, host, path string, cookies ...*http.Cookie,
 ) (*http.Response, string) {
 	t.Helper()
 	req, err := http.NewRequest(method, ts.URL+path, nil)
@@ -92,8 +92,10 @@ func ask(
 	if host != "" {
 		req.Host = host
 	}
-	if cookie != nil {
-		req.AddCookie(cookie)
+	for _, cookie := range cookies {
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
 	}
 	resp, err := noRedirectClient().Do(req)
 	if err != nil {
@@ -130,7 +132,7 @@ func TestReaderHandoffCarriesTheCredentialInTheFragment(t *testing.T) {
 	cookie := f.loginTo(t, ts, "alice")
 
 	resp, _ := ask(t, ts, http.MethodGet, "main.example.test",
-		"/ui/books/"+bookID+"/read", cookie)
+		"/ui/books/"+bookID+"/read", cookie, &http.Cookie{Name: "liseur_ui", Value: "lang-zh-Hans"})
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("reader page on the main origin: got %d, want a handoff", resp.StatusCode)
 	}
@@ -147,7 +149,7 @@ func TestReaderHandoffCarriesTheCredentialInTheFragment(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The credential is in the fragment and only the credential is. The
-	// two addresses beside it are not secret and are in the query, where
+	// two addresses and interface language go in the query, where
 	// the server that receives them can act on them.
 	handed, err := url.ParseQuery(target.Fragment)
 	if err != nil {
@@ -165,6 +167,14 @@ func TestReaderHandoffCarriesTheCredentialInTheFragment(t *testing.T) {
 	}
 	if got := target.Query().Get("back"); got != "http://main.example.test/ui/books/"+bookID {
 		t.Errorf("back link: got %q", got)
+	}
+
+	if got := target.Query().Get("lang"); got != "zh-Hans" {
+		t.Errorf("handoff language: got %q", got)
+	}
+	page, body := ask(t, ts, http.MethodGet, readerHost, target.RequestURI())
+	if page.StatusCode != http.StatusOK || !strings.Contains(body, `<html lang="zh-Hans"`) {
+		t.Fatal("the detached reader did not use the main UI language without its cookie")
 	}
 
 	// The credential is real and is only as powerful as a reader needs.

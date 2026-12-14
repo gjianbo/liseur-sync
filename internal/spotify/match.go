@@ -8,13 +8,13 @@ import (
 	"github.com/chmouel/liseur-sync/internal/audiomap"
 )
 
-func (a Audiobook) Description() string {
+func (a Audiobook) Description(narratorCredit string) string {
 	var parts []string
 	if a.Edition != "" {
 		parts = append(parts, a.Edition)
 	}
-	if len(a.Narrators) > 0 {
-		parts = append(parts, "Read by "+strings.Join(a.Narrators, ", "))
+	if narratorCredit != "" {
+		parts = append(parts, narratorCredit)
 	}
 	return strings.Join(append(parts, a.Languages...), " · ")
 }

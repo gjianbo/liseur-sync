@@ -118,16 +118,16 @@ func deviceTypeRank(dt string) int {
 	}
 }
 
-func deviceTypeLabel(dt string) string {
+func deviceTypeLabel(l Lang, dt string) string {
 	switch dt {
 	case DeviceWeb:
-		return "Web Browser"
+		return l.T("Web Browser")
 	case DeviceMobile:
-		return "Mobile"
+		return l.T("Mobile")
 	case DeviceEReader:
-		return "E-Reader"
+		return l.T("E-Reader")
 	default:
-		return "Desktop / App"
+		return l.T("Desktop / App")
 	}
 }
 

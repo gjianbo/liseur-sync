@@ -37,6 +37,7 @@ templ layout(title string, prefix string, u userCtx, csrf string, body templ.Com
 				<link rel="manifest" href={ prefix + "offline/manifest.json" }/>
 			}
 			<link rel="stylesheet" href={ prefix + "static/style.css" }/>
+			<script src={ prefix + "static/i18n.js" } defer></script>
 			<script src={ prefix + "static/htmx.min.js" } defer></script>
 			<script src={ prefix + "static/ui.js" } defer></script>
 			if u.Offline {
@@ -51,7 +52,13 @@ templ layout(title string, prefix string, u userCtx, csrf string, body templ.Com
 				<script type="module" src={ prefix + "static/library-csv.js" } defer></script>
 			}
 		</head>
-		<body data-pwa-base={ pwaBase(prefix, u.Offline) } data-offline-account={ offlineAccount(u) }>
+		<body
+			data-pwa-base={ pwaBase(prefix, u.Offline) }
+			data-offline-account={ offlineAccount(u) }
+			if u.User != nil {
+				data-i18n={ u.Lang.jsCatalog() }
+			}
+		>
 			<a class="skip" href="#content">{ u.Lang.T("Skip to content") }</a>
 			if u.User != nil {
 				<div class="app">
@@ -61,6 +68,7 @@ templ layout(title string, prefix string, u userCtx, csrf string, body templ.Com
 							<span class="brand-name"><span class="brandmark">Liseur</span><span class="suffix">sync</span></span>
 						</a>
 						<div class="account">
+							@languageToggle(prefix, csrf, u)
 							@themeToggle(prefix, csrf, u)
 							<span class="who"><span class="account-avatar" aria-hidden="true">@uiIcon("Account")</span>{ u.User.Name }</span>
 							<form method="post" action={ prefix + "logout" }>
@@ -182,9 +190,23 @@ templ uiIcon(name string) {
 	</svg>
 }
 
-// themeToggle cycles dark → light → system → Tokyo Night → Rosé Pine. One
-// button rather than five keeps the top bar quiet, and the label says
-// which way it is going.
+// languageToggle is the one-step switch for the two languages the
+// server ships. The full three-way choice stays in Settings, where
+// "follow the browser" is also available.
+templ languageToggle(prefix string, csrf string, u userCtx) {
+	{{ next := nextLang(u.Lang) }}
+	<form method="post" action={ prefix + "preferences" }>
+		<input type="hidden" name="csrf" value={ csrf }/>
+		<input type="hidden" name="lang" value={ string(next) }/>
+		<input type="hidden" name="back" value={ u.Back }/>
+		<button class="link lang-toggle" type="submit" title={ u.Lang.T("Switch language to %s", langName(next)) }>
+			{ langToggleGlyph(u.Lang) }
+			<span class="visually-hidden">{ u.Lang.T("Switch language to %s", langName(next)) }</span>
+		</button>
+	</form>
+}
+
+// themeToggle cycles dark → light → system → Tokyo Night → Rosé Pine.
 templ themeToggle(prefix string, csrf string, u userCtx) {
 	<form method="post" action={ prefix + "preferences" }>
 		<input type="hidden" name="csrf" value={ csrf }/>

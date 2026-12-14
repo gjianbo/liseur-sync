@@ -11,7 +11,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 
-const source = readFileSync(new URL("../static/offline/offline.js", import.meta.url), "utf8");
+// The page fills %s / %d through liseurT; a harness has no page, so
+// this stands in with the same substitution and answers in the English
+// key. A plain identity function would hide a wrong argument count.
+function translate(key, ...args) {
+  let i = 0;
+  return String(key).replace(/%%|%[sd]/g, (m) =>
+    m === "%%" ? "%" : i < args.length ? String(args[i++]) : m);
+}
+
+
+const source = readFileSync(new URL("../static/offline/offline.js", import.meta.url), "utf8")
+  .replace('import "./assets/i18n.js";', "");
 
 function meta(id, content) {
   return {
@@ -33,14 +44,17 @@ function shell(cookie) {
     cookie,
     documentElement: { dataset: {} },
     getElementById: id => elements.get(id) || null,
+    querySelectorAll: () => [],
   };
-  const ctx = createContext({ document, navigator: {}, console });
+  const ctx = createContext({
+    liseurT: translate, document, navigator: {}, console });
   runInContext(source, ctx);
   return { ctx, light, dark };
 }
 
 test("no appearance cookie leaves a light shelf with a light status bar", () => {
   const page = shell("");
+  assert.equal(page.ctx.document.title, "Offline shelf · liseur-sync");
   assert.equal(page.ctx.document.documentElement.dataset.theme, undefined, "the stylesheet's light default stands");
   assert.equal(page.light.media, null, "the media pair would follow the system, not the shelf");
   assert.equal(page.light.content, "#ffffff");

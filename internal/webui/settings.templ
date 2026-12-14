@@ -28,7 +28,7 @@ templ settingsBody(prefix string, u userCtx, csrf string, v settingsView) {
 		@devicesBody(prefix, u, csrf, v.Devices.View, v.Devices.Tokens, v.Devices.Browsers,
 			v.Devices.Kosync, v.Devices.Koplugin, v.Devices.Base, v.Flash)
 		if v.Devices.View == settingsDevicesAssistants {
-			@assistantsBody(prefix, csrf, v.Devices.Assistants)
+			@assistantsBody(prefix, u.Lang, csrf, v.Devices.Assistants)
 		}
 	} else if v.Section == settingsAdmin {
 		@settingsAdminBody(prefix, u.Lang, csrf, v)
@@ -66,7 +66,7 @@ templ settingsProfileBody(prefix string, u userCtx, csrf string, v settingsView)
 				<button type="submit" name="lang" value={ langAuto } class="btn">{ lang.T("Follow the browser") }</button>
 			}
 			for _, l := range langs {
-				if l == lang {
+				if l == u.Prefs.Lang {
 					<button type="submit" name="lang" value={ string(l) } class="btn" aria-current="true" disabled>{ langName(l) }</button>
 				} else {
 					<button type="submit" name="lang" value={ string(l) } class="btn">{ langName(l) }</button>
@@ -143,7 +143,7 @@ templ settingsProfileBody(prefix string, u userCtx, csrf string, v settingsView)
 		</form>
 	</section>
 	if v.SpotifyEnabled {
-		@settingsSpotifyCard(prefix, csrf, v.SpotifyCallback, v.SpotifyLastSync, v.SpotifyConnected)
+		@settingsSpotifyCard(prefix, u.Lang, csrf, v.SpotifyCallback, v.SpotifyLastSync, v.SpotifyConnected)
 	}
 	<section class="card settings-card">
 		<h2>{ lang.T("Change password") }</h2>
@@ -276,25 +276,25 @@ templ settingsAdminBody(prefix string, lang Lang, csrf string, v settingsView) {
 		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminAssistants), "AI assistants", v.Admin.View == settingsAdminAssistants, lang)
 	</nav>
 	if v.Admin.View == settingsAdminFolders {
-		@adminFoldersBody(prefix, csrf, v.Admin.Folders, v.Admin.HasFolders, v.Admin.FoldersNext, v.Admin.Roots, v.Admin.OpenFolderForm, v.Flash)
+		@adminFoldersBody(prefix, lang, csrf, v.Admin.Folders, v.Admin.HasFolders, v.Admin.FoldersNext, v.Admin.Roots, v.Admin.OpenFolderForm, v.Flash)
 	} else if v.Admin.View == settingsAdminUsers {
-		@adminUsersBody(prefix, csrf, v.Admin.Users, v.Admin.UsersNext, v.Admin.Invites, v.Admin.Create, v.Flash)
+		@adminUsersBody(prefix, lang, csrf, v.Admin.Users, v.Admin.UsersNext, v.Admin.Invites, v.Admin.Create, v.Flash)
 	} else if v.Admin.View == settingsAdminUser && v.Admin.HasUser {
-		@adminUserBody(prefix, csrf, v.Admin.User, v.Flash)
+		@adminUserBody(prefix, lang, csrf, v.Admin.User, v.Flash)
 	} else if v.Admin.View == settingsAdminMirror {
-		@adminMirrorBody(prefix, csrf, v.Admin.Mirror, v.Flash)
+		@adminMirrorBody(prefix, lang, csrf, v.Admin.Mirror, v.Flash)
 	} else if v.Admin.View == settingsAdminAudiobookshelf {
-		@adminAudiobookshelfBody(prefix, csrf, v.Admin.AudiobookshelfPanel, v.Flash)
+		@adminAudiobookshelfBody(prefix, lang, csrf, v.Admin.AudiobookshelfPanel, v.Flash)
 	} else if v.Admin.View == settingsAdminSpeechToText {
-		@adminSpeechToTextBody(prefix, csrf, v.Admin.SpeechToText, v.Flash)
+		@adminSpeechToTextBody(prefix, lang, csrf, v.Admin.SpeechToText, v.Flash)
 	} else if v.Admin.View == settingsAdminSpotify {
-		@adminSpotifyBody(prefix, csrf, v.Admin.Spotify, v.Flash)
+		@adminSpotifyBody(prefix, lang, csrf, v.Admin.Spotify, v.Flash)
 	} else if v.Admin.View == settingsAdminAssistants {
-		@adminFlash(v.Flash)
-		@adminAssistantsBody(prefix, csrf, v.Admin.Assistants)
+		@adminFlash(lang, v.Flash)
+		@adminAssistantsBody(prefix, lang, csrf, v.Admin.Assistants)
 	} else {
-		@adminFlash(v.Flash)
-		@adminOverviewBody(prefix, v.Admin)
+		@adminFlash(lang, v.Flash)
+		@adminOverviewBody(prefix, lang, v.Admin)
 	}
 }
 

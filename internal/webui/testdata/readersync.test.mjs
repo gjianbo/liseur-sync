@@ -4,6 +4,16 @@ import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import { catchupState, candidateID, topicRefresh, latestReadablePosition, positionAcknowledged, mergeFurthest, furthestPosition } from "../static/reader-sync.js";
 
+// The page fills %s / %d through liseurT; a harness has no page, so
+// this stands in with the same substitution and answers in the English
+// key. A plain identity function would hide a wrong argument count.
+function translate(key, ...args) {
+  let i = 0;
+  return String(key).replace(/%%|%[sd]/g, (m) =>
+    m === "%%" ? "%" : i < args.length ? String(args[i++]) : m);
+}
+
+
 const appSource = readFileSync(new URL("../static/reader-app.js", import.meta.url), "utf8");
 const storageSource = readFileSync(new URL("../static/offline-storage.js", import.meta.url), "utf8");
 
@@ -497,6 +507,7 @@ test("rememberFurthest and observeReadingPositions do not resurrect forgotten un
 
   const observedCalls = [];
   const appCtx = createContext({
+    t: translate,
     Number, Math,
     cfg: { bookID: "book" },
     workID: "work",
