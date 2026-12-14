@@ -1,9 +1,9 @@
 package webui
 
 templ settingsPage(prefix string, u userCtx, csrf string, v settingsView) {
-	{{ title := "Settings" }}
+	{{ title := u.Lang.T("Settings") }}
 	if v.Section == settingsAdmin && v.Admin.View == settingsAdminFolders {
-		{{ title = "Folders" }}
+		{{ title = u.Lang.T("Folders") }}
 	}
 	@layout(title, prefix, u, csrf, settingsBody(prefix, u, csrf, v))
 }
@@ -14,14 +14,14 @@ templ settingsBody(prefix string, u userCtx, csrf string, v settingsView) {
 	// a page reached from Administration belongs to it.
 	if v.Section != settingsAdmin || v.Admin.View != settingsAdminFolders {
 		<header class="settings-heading">
-			<h1>Settings</h1>
+			<h1>{ u.Lang.T("Settings") }</h1>
 		</header>
 	}
-	<nav class="settings-tabs" aria-label="Settings sections">
-		@settingsTab(settingsHref(prefix, settingsProfile), "Profile & security", v.Section == settingsProfile)
-		@settingsTab(settingsHref(prefix, settingsDevices), "Devices & integrations", v.Section == settingsDevices)
+	<nav class="settings-tabs" aria-label={ u.Lang.T("Settings sections") }>
+		@settingsTab(settingsHref(prefix, settingsProfile), "Profile & security", v.Section == settingsProfile, u.Lang)
+		@settingsTab(settingsHref(prefix, settingsDevices), "Devices & integrations", v.Section == settingsDevices, u.Lang)
 		if u.IsAdmin {
-			@settingsTab(settingsHref(prefix, settingsAdmin), "Administration", v.Section == settingsAdmin)
+			@settingsTab(settingsHref(prefix, settingsAdmin), "Administration", v.Section == settingsAdmin, u.Lang)
 		}
 	</nav>
 	if v.Section == settingsDevices {
@@ -31,36 +31,64 @@ templ settingsBody(prefix string, u userCtx, csrf string, v settingsView) {
 			@assistantsBody(prefix, csrf, v.Devices.Assistants)
 		}
 	} else if v.Section == settingsAdmin {
-		@settingsAdminBody(prefix, csrf, v)
+		@settingsAdminBody(prefix, u.Lang, csrf, v)
 	} else {
 		@settingsProfileBody(prefix, u, csrf, v)
 	}
 }
 
-templ settingsTab(href string, label string, current bool) {
+templ settingsTab(href string, label string, current bool, lang Lang) {
 	if current {
-		<a href={ href } aria-current="page">{ label }</a>
+		<a href={ href } aria-current="page">{ lang.T(label) }</a>
 	} else {
-		<a href={ href }>{ label }</a>
+		<a href={ href }>{ lang.T(label) }</a>
 	}
 }
 
 templ settingsProfileBody(prefix string, u userCtx, csrf string, v settingsView) {
+	{{ lang := u.Lang }}
+	// Language is its own card, above the profile form rather than
+	// inside it: it is a preference cookie, not an account field, and a
+	// form cannot nest in another form.
 	<section class="card settings-card">
-		<h2>Profile</h2>
-		<p class="muted">Choose how reading activity is recorded for your account.</p>
+		<h2>{ lang.T("Language") }</h2>
+		<p class="muted">{ lang.T("The interface language for this browser. The English text stays the source, so anything untranslated still reads in English.") }</p>
+		<form class="lang-choice" method="post" action={ prefix + "preferences" }>
+			<input type="hidden" name="csrf" value={ csrf }/>
+			<input type="hidden" name="back" value={ u.Back }/>
+			// One button per choice, the one in force inert. "Follow the
+			// browser" is a choice of its own, not the absence of a
+			// button: without it, picking a language once would be
+			// something the reader could never undo from the UI.
+			if u.Prefs.Lang == "" {
+				<button type="submit" name="lang" value={ langAuto } class="btn" aria-current="true" disabled>{ lang.T("Follow the browser") }</button>
+			} else {
+				<button type="submit" name="lang" value={ langAuto } class="btn">{ lang.T("Follow the browser") }</button>
+			}
+			for _, l := range langs {
+				if l == lang {
+					<button type="submit" name="lang" value={ string(l) } class="btn" aria-current="true" disabled>{ langName(l) }</button>
+				} else {
+					<button type="submit" name="lang" value={ string(l) } class="btn">{ langName(l) }</button>
+				}
+			}
+		</form>
+	</section>
+	<section class="card settings-card">
+		<h2>{ lang.T("Profile") }</h2>
+		<p class="muted">{ lang.T("Choose how reading activity is recorded for your account.") }</p>
 		if v.Flash.Error != "" {
-			<p class="error">{ v.Flash.Error }</p>
+			<p class="error">{ lang.Error(v.Flash.Error) }</p>
 		}
 		if v.Flash.Notice != "" {
-			<p class="ok">{ v.Flash.Notice }</p>
+			<p class="ok">{ lang.Error(v.Flash.Notice) }</p>
 		}
 		if v.Saved {
-			<p class="ok">Saved.</p>
+			<p class="ok">{ lang.T("Saved.") }</p>
 		}
 		<form method="post" action={ prefix + "settings" }>
 			<input type="hidden" name="csrf" value={ csrf }/>
-			<label>Timezone
+			<label>{ lang.T("Timezone") }
 				<select name="timezone">
 					for _, z := range v.Zones {
 						if z == u.User.Timezone {
@@ -72,7 +100,7 @@ templ settingsProfileBody(prefix string, u userCtx, csrf string, v settingsView)
 				</select>
 			</label>
 			<fieldset>
-				<legend>Adapters</legend>
+				<legend>{ lang.T("Adapters") }</legend>
 				<label class="check">
 					if u.User.KosyncEnabled {
 						<input type="checkbox" name="kosync_enabled" checked/>
@@ -87,60 +115,57 @@ templ settingsProfileBody(prefix string, u userCtx, csrf string, v settingsView)
 					} else {
 						<input type="checkbox" name="koplugin_enabled"/>
 					}
-					statistics plugin (koplugin)
+					{ lang.T("statistics plugin (koplugin)") }
 				</label>
 			</fieldset>
 			<fieldset>
-				<legend>Reader prompt</legend>
+				<legend>{ lang.T("Reader prompt") }</legend>
 				<p class="muted">
-					Highlight a passage in the web reader and a button copies this
-					text to your clipboard with the placeholders filled in, ready
-					to paste into an assistant. Leave it empty and no button
-					appears.
+					{ lang.T("Highlight a passage in the web reader and a button copies this text to your clipboard with the placeholders filled in, ready to paste into an assistant. Leave it empty and no button appears.") }
 				</p>
 				<label>
-					Prompt
+					{ lang.T("Prompt") }
 					<textarea name="reader_prompt" rows="9" maxlength={ readerPromptMaxLength() } id="reader-prompt-template" spellcheck="true">{ u.User.ReaderPromptTemplate }</textarea>
 				</label>
 				<p class="muted">
-					Placeholders: { readerPromptPlaceholders }. A placeholder this
-					book has no answer for is left blank; anything else in braces
-					is kept as you wrote it.
+					{ lang.T("Placeholders:") }
+					{ readerPromptPlaceholderList(lang) }
+					{ lang.T("A placeholder this book has no answer for is left blank; anything else in braces is kept as you wrote it.") }
 				</p>
 				<button
 					type="button"
 					class="prompt-example"
 					data-prompt-target="reader-prompt-template"
 					data-prompt={ readerPromptExample }
-				>Use the example prompt</button>
+				>{ lang.T("Use the example prompt") }</button>
 			</fieldset>
-			<button type="submit" class="primary">Save profile</button>
+			<button type="submit" class="primary">{ lang.T("Save profile") }</button>
 		</form>
 	</section>
 	if v.SpotifyEnabled {
 		@settingsSpotifyCard(prefix, csrf, v.SpotifyCallback, v.SpotifyLastSync, v.SpotifyConnected)
 	}
 	<section class="card settings-card">
-		<h2>Change password</h2>
-		<p class="muted">Changing it signs out your other web sessions.</p>
+		<h2>{ lang.T("Change password") }</h2>
+		<p class="muted">{ lang.T("Changing it signs out your other web sessions.") }</p>
 		if v.PasswordMessage != "" {
 			if v.PasswordError {
-				<p class="error">{ v.PasswordMessage }</p>
+				<p class="error">{ lang.Error(v.PasswordMessage) }</p>
 			} else {
-				<p class="ok">{ v.PasswordMessage }</p>
+				<p class="ok">{ lang.Error(v.PasswordMessage) }</p>
 			}
 		}
 		<form method="post" action={ prefix + "settings/password" }>
 			<input type="hidden" name="csrf" value={ csrf }/>
-			<label>Current password <input name="current" type="password" required autocomplete="current-password"/></label>
-			<label>New password <input name="new" type="password" required minlength="8" autocomplete="new-password"/></label>
-			<label>Repeat new password <input name="repeat" type="password" required minlength="8" autocomplete="new-password"/></label>
-			<button type="submit" class="primary">Change password</button>
+			<label>{ lang.T("Current password") } <input name="current" type="password" required autocomplete="current-password"/></label>
+			<label>{ lang.T("New password") } <input name="new" type="password" required minlength="8" autocomplete="new-password"/></label>
+			<label>{ lang.T("Repeat new password") } <input name="repeat" type="password" required minlength="8" autocomplete="new-password"/></label>
+			<button type="submit" class="primary">{ lang.T("Change password") }</button>
 		</form>
 	</section>
 	<section class="card settings-card">
-		<h2>Export library</h2>
-		<p class="muted">Export your book list and reading status as a CSV file — in this server's own columns, or in the ones Goodreads imports — to preview, copy, or download.</p>
+		<h2>{ lang.T("Export library") }</h2>
+		<p class="muted">{ lang.T("Export your book list and reading status as a CSV file — in this server's own columns, or in the ones Goodreads imports — to preview, copy, or download.") }</p>
 		// The export is a link to a file first and a preview second:
 		// with no script it downloads, and the module only turns it
 		// into a dialog with the same text in it.
@@ -158,7 +183,7 @@ templ settingsProfileBody(prefix string, u userCtx, csrf string, v settingsView)
 				aria-controls="csv-dialog"
 			>
 				<span class="csv-icon" aria-hidden="true">@uiIcon("Export")</span>
-				<span>Export as CSV</span>
+				<span>{ lang.T("Export as CSV") }</span>
 			</a>
 			<a
 				class="btn csvbtn"
@@ -168,30 +193,27 @@ templ settingsProfileBody(prefix string, u userCtx, csrf string, v settingsView)
 				aria-controls="goodreads-dialog"
 			>
 				<span class="csv-icon" aria-hidden="true">@uiIcon("Export")</span>
-				<span>Export for Goodreads</span>
+				<span>{ lang.T("Export for Goodreads") }</span>
 			</a>
 		</div>
 		<p class="muted csv-note">
-			The Goodreads file uses their import columns: title, author, ISBN,
-			reading status as one of their shelves, and the dates. A reading
-			position has no column there, so the two files are not the same
-			file.
+			{ lang.T("The Goodreads file uses their import columns: title, author, ISBN, reading status as one of their shelves, and the dates. A reading position has no column there, so the two files are not the same file.") }
 		</p>
 	</section>
 	@csvDialog(prefix, csvDialogArgs{
 		ID: "csv-dialog",
-		Title: "Export as CSV",
+		Title: lang.T("Export as CSV"),
 		URL: "export/library.csv?filter=all",
 		Filename: "library.csv",
-		Hint: "One row per book across your library.",
-	})
+		Hint: lang.T("One row per book across your library."),
+	}, lang)
 	@csvDialog(prefix, csvDialogArgs{
 		ID: "goodreads-dialog",
-		Title: "Export for Goodreads",
+		Title: lang.T("Export for Goodreads"),
 		URL: "export/goodreads.csv?filter=all",
 		Filename: "goodreads.csv",
-		Hint: "One row per book, in Goodreads' own import columns.",
-	})
+		Hint: lang.T("One row per book, in Goodreads' own import columns."),
+	}, lang)
 }
 
 // csvDialogArgs is what differs between the two exports' dialogs: which
@@ -213,7 +235,7 @@ type csvDialogArgs struct {
 // reader who never opens this dialog never pays for the whole shelf being
 // serialized twice. Without the module the textarea stays a promise and
 // the Download link below it is still the real thing.
-templ csvDialog(prefix string, a csvDialogArgs) {
+templ csvDialog(prefix string, a csvDialogArgs, lang Lang) {
 	<dialog id={ a.ID } class="folder-dialog csv-dialog" aria-labelledby={ a.ID + "-title" }>
 		<div class="dialog-head">
 			<div>
@@ -221,13 +243,13 @@ templ csvDialog(prefix string, a csvDialogArgs) {
 				<p class="csv-hint" data-csv-hint>{ a.Hint }</p>
 			</div>
 			<form method="dialog">
-				<button type="submit" class="dialog-close" aria-label="Close">✕</button>
+				<button type="submit" class="dialog-close" aria-label={ lang.T("Close") }>✕</button>
 			</form>
 		</div>
 		<textarea
 			id={ a.ID + "-text" }
 			class="csv-text"
-			placeholder="Loading…"
+			placeholder={ lang.T("Loading…") }
 			readonly
 			spellcheck="false"
 			rows="14"
@@ -235,23 +257,23 @@ templ csvDialog(prefix string, a csvDialogArgs) {
 			data-csv-text
 		></textarea>
 		<div class="csv-actions">
-			<button type="button" class="btn" data-csv-copy disabled>Copy</button>
-			<a class="btn" href={ prefix + a.URL } download={ a.Filename }>Download</a>
+			<button type="button" class="btn" data-csv-copy disabled>{ lang.T("Copy") }</button>
+			<a class="btn" href={ prefix + a.URL } download={ a.Filename }>{ lang.T("Download") }</a>
 			<span class="muted csv-status" data-csv-status role="status"></span>
 		</div>
 	</dialog>
 }
 
-templ settingsAdminBody(prefix string, csrf string, v settingsView) {
-	<nav class="settings-subnav" aria-label="Administration sections">
-		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminOverview), "Overview", v.Admin.View == settingsAdminOverview)
-		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminUsers), "Users", v.Admin.View == settingsAdminUsers || v.Admin.View == settingsAdminUser)
-		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminFolders), "Folders", v.Admin.View == settingsAdminFolders)
-		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminMirror), "Mirror", v.Admin.View == settingsAdminMirror)
-		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminAudiobookshelf), "Audiobookshelf", v.Admin.View == settingsAdminAudiobookshelf)
-		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminSpeechToText), "Speech-to-text", v.Admin.View == settingsAdminSpeechToText)
-		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminSpotify), "Spotify", v.Admin.View == settingsAdminSpotify)
-		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminAssistants), "AI assistants", v.Admin.View == settingsAdminAssistants)
+templ settingsAdminBody(prefix string, lang Lang, csrf string, v settingsView) {
+	<nav class="settings-subnav" aria-label={ lang.T("Administration sections") }>
+		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminOverview), "Overview", v.Admin.View == settingsAdminOverview, lang)
+		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminUsers), "Users", v.Admin.View == settingsAdminUsers || v.Admin.View == settingsAdminUser, lang)
+		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminFolders), "Folders", v.Admin.View == settingsAdminFolders, lang)
+		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminMirror), "Mirror", v.Admin.View == settingsAdminMirror, lang)
+		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminAudiobookshelf), "Audiobookshelf", v.Admin.View == settingsAdminAudiobookshelf, lang)
+		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminSpeechToText), "Speech-to-text", v.Admin.View == settingsAdminSpeechToText, lang)
+		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminSpotify), "Spotify", v.Admin.View == settingsAdminSpotify, lang)
+		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminAssistants), "AI assistants", v.Admin.View == settingsAdminAssistants, lang)
 	</nav>
 	if v.Admin.View == settingsAdminFolders {
 		@adminFoldersBody(prefix, csrf, v.Admin.Folders, v.Admin.HasFolders, v.Admin.FoldersNext, v.Admin.Roots, v.Admin.OpenFolderForm, v.Flash)
@@ -276,10 +298,10 @@ templ settingsAdminBody(prefix string, csrf string, v settingsView) {
 	}
 }
 
-templ settingsAdminTab(href string, label string, current bool) {
+templ settingsAdminTab(href string, label string, current bool, lang Lang) {
 	if current {
-		<a href={ href } aria-current="page">{ label }</a>
+		<a href={ href } aria-current="page">{ lang.T(label) }</a>
 	} else {
-		<a href={ href }>{ label }</a>
+		<a href={ href }>{ lang.T(label) }</a>
 	}
 }

@@ -9,7 +9,7 @@ import "github.com/chmouel/liseur-sync/internal/buildinfo"
 //
 templ layout(title string, prefix string, u userCtx, csrf string, body templ.Component) {
 	<!doctype html>
-	<html lang="en" data-theme={ u.Prefs.Theme }>
+	<html lang={ string(u.Lang) } data-theme={ u.Prefs.Theme }>
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
@@ -52,7 +52,7 @@ templ layout(title string, prefix string, u userCtx, csrf string, body templ.Com
 			}
 		</head>
 		<body data-pwa-base={ pwaBase(prefix, u.Offline) } data-offline-account={ offlineAccount(u) }>
-			<a class="skip" href="#content">Skip to content</a>
+			<a class="skip" href="#content">{ u.Lang.T("Skip to content") }</a>
 			if u.User != nil {
 				<div class="app">
 					<header class="topbar">
@@ -65,19 +65,19 @@ templ layout(title string, prefix string, u userCtx, csrf string, body templ.Com
 							<span class="who"><span class="account-avatar" aria-hidden="true">@uiIcon("Account")</span>{ u.User.Name }</span>
 							<form method="post" action={ prefix + "logout" }>
 								<input type="hidden" name="csrf" value={ csrf }/>
-								<button class="link" type="submit">Log out</button>
+								<button class="link" type="submit">{ u.Lang.T("Log out") }</button>
 							</form>
 						</div>
 					</header>
 					<aside class="rail">
-						<nav aria-label="Sections">
-							@railLink(prefix+"library", "Library", u.Section == "library")
+						<nav aria-label={ u.Lang.T("Sections") }>
+							@railLink(prefix+"library", "Library", u.Section == "library", u.Lang)
 							if u.Offline {
-								@railOfflineLink(prefix+"offline/", u.Section == "offline")
+								@railOfflineLink(prefix+"offline/", u.Section == "offline", u.Lang)
 							}
-							@railLink(prefix+"insights", "Insights", u.Section == "insights")
+							@railLink(prefix+"insights", "Insights", u.Section == "insights", u.Lang)
 							if u.Audiobookshelf {
-								@railLink(prefix+"audiobookshelf", "Audiobookshelf", u.Section == "audiobookshelf")
+								@railLink(prefix+"audiobookshelf", "Audiobookshelf", u.Section == "audiobookshelf", u.Lang)
 							}
 							if u.Spotify {
 								<a href={ prefix + "spotify" }
@@ -90,9 +90,9 @@ templ layout(title string, prefix string, u userCtx, csrf string, body templ.Com
 								</a>
 							}
 							if u.IsAdmin {
-								@railLink(settingsAdminHref(prefix, settingsAdminFolders), "Folders", u.Section == "folders")
+								@railLink(settingsAdminHref(prefix, settingsAdminFolders), "Folders", u.Section == "folders", u.Lang)
 							}
-							@railLink(prefix+"settings", "Settings", u.Section == "settings")
+							@railLink(prefix+"settings", "Settings", u.Section == "settings", u.Lang)
 						</nav>
 					</aside>
 					<main id="content">
@@ -103,7 +103,7 @@ templ layout(title string, prefix string, u userCtx, csrf string, body templ.Com
 						<div class="page">
 							@body
 							<footer class="foot">
-								@creditLine()
+								@creditLine(u.Lang)
 							</footer>
 						</div>
 					</main>
@@ -120,22 +120,23 @@ templ layout(title string, prefix string, u userCtx, csrf string, body templ.Com
 // railOfflineLink is a rail entry a browser may not be offered: it
 // ships hidden, and offline-rail.js reveals it where a service worker
 // could keep the shelf reachable.
-templ railOfflineLink(href string, current bool) {
+templ railOfflineLink(href string, current bool, lang Lang) {
 	if current {
-		<a href={ href } aria-current="page" data-rail-offline hidden>@uiIcon("Offline")<span>Offline</span></a>
+		<a href={ href } aria-current="page" data-rail-offline hidden>@uiIcon("Offline")<span>{ lang.T("Offline") }</span></a>
 	} else {
-		<a href={ href } data-rail-offline hidden>@uiIcon("Offline")<span>Offline</span></a>
+		<a href={ href } data-rail-offline hidden>@uiIcon("Offline")<span>{ lang.T("Offline") }</span></a>
 	}
 }
 
 // railLink marks the current section for a screen reader as well as for
 // an eye: aria-current is what the styling hangs off, so the two cannot
-// drift apart.
-templ railLink(href string, label string, current bool) {
+// drift apart. label stays English: it is both the icon's name and the
+// translation key.
+templ railLink(href string, label string, current bool, lang Lang) {
 	if current {
-		<a href={ href } aria-current="page">@uiIcon(label)<span>{ label }</span></a>
+		<a href={ href } aria-current="page">@uiIcon(label)<span>{ lang.T(label) }</span></a>
 	} else {
-		<a href={ href }>@uiIcon(label)<span>{ label }</span></a>
+		<a href={ href }>@uiIcon(label)<span>{ lang.T(label) }</span></a>
 	}
 }
 
@@ -189,10 +190,10 @@ templ themeToggle(prefix string, csrf string, u userCtx) {
 		<input type="hidden" name="csrf" value={ csrf }/>
 		<input type="hidden" name="theme" value={ nextTheme(u.Prefs.Theme) }/>
 		<input type="hidden" name="back" value={ u.Back }/>
-		<button class="link" type="submit" title={ "Switch theme to " + nextTheme(u.Prefs.Theme) }>
+		<button class="link" type="submit" title={ u.Lang.T("Switch theme to %s", themeName(u.Lang, nextTheme(u.Prefs.Theme))) }>
 			{ themeGlyph(u.Prefs.Theme) }
 			<span class="visually-hidden">
-				{ "Switch theme to " + nextTheme(u.Prefs.Theme) }
+				{ u.Lang.T("Switch theme to %s", themeName(u.Lang, nextTheme(u.Prefs.Theme))) }
 			</span>
 		</button>
 	</form>
@@ -203,49 +204,48 @@ templ themeToggle(prefix string, csrf string, u userCtx) {
 // out, and it says how admin rights are granted, since the answer is
 // not "ask the UI" — there is no button for it anywhere.
 templ forbiddenPage(prefix string, u userCtx, csrf string) {
-	@layout("Not allowed", prefix, u, csrf, forbiddenBody(prefix))
+	@layout(u.Lang.T("Not allowed"), prefix, u, csrf, forbiddenBody(prefix, u.Lang))
 }
 
-templ forbiddenBody(prefix string) {
+templ forbiddenBody(prefix string, lang Lang) {
 	<section class="card narrow">
-		<h1>Not allowed</h1>
-		<p>This page is for administrators, and this account is not one.</p>
+		<h1>{ lang.T("Not allowed") }</h1>
+		<p>{ lang.T("This page is for administrators, and this account is not one.") }</p>
 		<p class="muted">
-			Administrator rights belong to the account, not to a token. An
-			existing administrator grants them, or the operator does with
+			{ lang.T("Administrator rights belong to the account, not to a token. An existing administrator grants them, or the operator does with") }
 			<code>liseur-sync admin grant-admin</code>.
 		</p>
-		<p><a href={ prefix + "library" }>Back to the library</a></p>
+		<p><a href={ prefix + "library" }>{ lang.T("Back to the library") }</a></p>
 	</section>
 }
 
 // loginPage is the unauthenticated entry point, rendered at /ui/login
 // (or re-rendered from POST /ui/login on bad credentials).
 templ loginPage(prefix string, u userCtx, errMsg string, next string) {
-	@layout("Sign in", prefix, u, "", loginBody(prefix, errMsg, next))
+	@layout(u.Lang.T("Sign in"), prefix, u, "", loginBody(prefix, u.Lang, errMsg, next))
 }
 
-templ loginBody(prefix string, errMsg string, next string) {
-	@authFrame(prefix) {
-		<h1>Sign in</h1>
+templ loginBody(prefix string, lang Lang, errMsg string, next string) {
+	@authFrame(prefix, lang) {
+		<h1>{ lang.T("Sign in") }</h1>
 		if next != "" {
-			<p class="muted">Sign in to choose what the assistant may read.</p>
+			<p class="muted">{ lang.T("Sign in to choose what the assistant may read.") }</p>
 		}
 		if errMsg != "" {
-			<p class="error" role="alert">{ errMsg }</p>
+			<p class="error" role="alert">{ lang.Error(errMsg) }</p>
 		}
 		<form class="auth-form" method="post" action={ prefix + "login" }>
 			if next != "" {
 				<input type="hidden" name="next" value={ next }/>
 			}
-			<label>Username <input name="username" required autofocus autocomplete="username" autocapitalize="none" spellcheck="false"/></label>
-			<label>Password <input name="password" type="password" required autocomplete="current-password"/></label>
-			<button type="submit" class="auth-submit">Sign in <span aria-hidden="true">→</span></button>
+			<label>{ lang.T("Username") } <input name="username" required autofocus autocomplete="username" autocapitalize="none" spellcheck="false"/></label>
+			<label>{ lang.T("Password") } <input name="password" type="password" required autocomplete="current-password"/></label>
+			<button type="submit" class="auth-submit">{ lang.T("Sign in") } <span aria-hidden="true">→</span></button>
 		</form>
 	}
 }
 
-templ authFrame(prefix string) {
+templ authFrame(prefix string, lang Lang) {
 	<div class="auth-wrap">
 		<section class="auth-shell">
 			<p class="auth-brand">
@@ -255,7 +255,7 @@ templ authFrame(prefix string) {
 			{ children... }
 		</section>
 		<div class="auth-footer">
-			@creditLine()
+			@creditLine(lang)
 		</div>
 	</div>
 }
@@ -269,7 +269,7 @@ templ authFrame(prefix string) {
 // following one: every /ui response already sets
 // Referrer-Policy: same-origin, so github.com is told nothing about
 // where this instance lives.
-templ creditLine() {
+templ creditLine(lang Lang) {
 	<p class="credit">
 		<a
 			class="credit-link"
@@ -278,7 +278,7 @@ templ creditLine() {
 			rel="noopener noreferrer"
 		>
 			@githubIcon()
-			<span>Source code</span>
+			<span>{ lang.T("Source code") }</span>
 		</a>
 		<span class="credit-dot" aria-hidden="true">·</span>
 		<a
@@ -286,7 +286,7 @@ templ creditLine() {
 			href="https://github.com/chmouel/liseur"
 			target="_blank"
 			rel="noopener noreferrer"
-		>Liseur, the reader</a>
+		>{ lang.T("Liseur, the reader") }</a>
 		<span class="credit-dot" aria-hidden="true">·</span>
 		<span>
 			{ "© 2026" }
@@ -328,45 +328,41 @@ templ githubIcon() {
 // of first run is careful to avoid. The folders page lists them, behind
 // requireAdmin, where they belong.
 templ setupPage(prefix string, u userCtx, form setupForm, errMsg string) {
-	@layout("Set up", prefix, u, "", setupBody(prefix, form, errMsg))
+	@layout(u.Lang.T("Set up"), prefix, u, "", setupBody(prefix, u.Lang, form, errMsg))
 }
 
-templ setupBody(prefix string, form setupForm, errMsg string) {
-	@authFrame(prefix) {
-		<h1>Create the first account</h1>
-		<p class="auth-intro">No accounts exist on this server yet.</p>
+templ setupBody(prefix string, lang Lang, form setupForm, errMsg string) {
+	@authFrame(prefix, lang) {
+		<h1>{ lang.T("Create the first account") }</h1>
+		<p class="auth-intro">{ lang.T("No accounts exist on this server yet.") }</p>
 		if errMsg != "" {
-			<p class="error" role="alert">{ errMsg }</p>
+			<p class="error" role="alert">{ lang.Error(errMsg) }</p>
 		}
 		<form class="auth-form" method="post" action={ prefix + "setup" }>
-			<label>Username <input name="username" value={ form.Username } required autofocus autocomplete="username" autocapitalize="none" spellcheck="false"/></label>
+			<label>{ lang.T("Username") } <input name="username" value={ form.Username } required autofocus autocomplete="username" autocapitalize="none" spellcheck="false"/></label>
 			<label>
-				Password
+				{ lang.T("Password") }
 				<input name="password" type="password" required autocomplete="new-password" minlength={ minPasswordLength } aria-describedby="password-hint"/>
-				<span class="auth-hint" id="password-hint">At least { minPasswordLength } characters.</span>
+				<span class="auth-hint" id="password-hint">{ lang.T("At least %s characters.", minPasswordLength) }</span>
 			</label>
-			<label>Confirm password <input name="repeat" type="password" required autocomplete="new-password"/></label>
+			<label>{ lang.T("Confirm password") } <input name="repeat" type="password" required autocomplete="new-password"/></label>
 			<fieldset class="auth-folder">
-				<legend>Your books <span class="auth-optional">optional</span></legend>
+				<legend>{ lang.T("Your books") } <span class="auth-optional">{ lang.T("optional") }</span></legend>
 				<p class="auth-hint">
-					Name a directory your books already live in and this server
-					starts reading it straight away. A Calibre library is
-					recognised by its <code>metadata.db</code> and read through
-					Calibre's own catalog; anything else is read as a tree of
-					books. Scanning does not change existing files.
+					{ lang.T("Name a directory your books already live in and this server starts reading it straight away. A Calibre library is recognised by its") }
+					<code>metadata.db</code>
+					{ lang.T("and read through Calibre's own catalog; anything else is read as a tree of books. Scanning does not change existing files.") }
 				</p>
 				<p class="auth-hint">
-					It has to be a directory this server is configured to read.
-					If it refuses the one you name, the account is still made
-					and you can try another path from Folders.
+					{ lang.T("It has to be a directory this server is configured to read. If it refuses the one you name, the account is still made and you can try another path from Folders.") }
 				</p>
-				<label>Folder name <input name="folder_name" value={ form.FolderName } maxlength="120" autocomplete="off" placeholder="My books"/></label>
-				<label>Root path <input name="folder_root" value={ form.FolderRoot } autocomplete="off" placeholder="/srv/books"/></label>
-				<label class="check"><input type="checkbox" name="folder_uploads" checked?={ form.FolderUploads }/> Allow uploads and book deletion</label>
-				<p class="auth-hint">Uploads create files in this directory. Book deletion removes files. Uncheck this for a read-only library.</p>
+				<label>{ lang.T("Folder name") } <input name="folder_name" value={ form.FolderName } maxlength="120" autocomplete="off" placeholder={ lang.T("My books") }/></label>
+				<label>{ lang.T("Root path") } <input name="folder_root" value={ form.FolderRoot } autocomplete="off" placeholder="/srv/books"/></label>
+				<label class="check"><input type="checkbox" name="folder_uploads" checked?={ form.FolderUploads }/> { lang.T("Allow uploads and book deletion") }</label>
+				<p class="auth-hint">{ lang.T("Uploads create files in this directory. Book deletion removes files. Uncheck this for a read-only library.") }</p>
 			</fieldset>
-			<button type="submit" class="auth-submit">Create administrator <span aria-hidden="true">→</span></button>
+			<button type="submit" class="auth-submit">{ lang.T("Create administrator") } <span aria-hidden="true">→</span></button>
 		</form>
-		<p class="auth-note">This first account manages your library and other accounts. You can add readers, and more folders, once you’re in.</p>
+		<p class="auth-note">{ lang.T("This first account manages your library and other accounts. You can add readers, and more folders, once you're in.") }</p>
 	}
 }

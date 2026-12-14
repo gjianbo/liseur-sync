@@ -5,15 +5,15 @@ package webui
 // one, and for what each chip means.
 
 templ libraryPage(prefix string, u userCtx, csrf string, v LibraryView) {
-	@layout("Library", prefix, u, csrf, libraryBody(prefix, csrf, u.IsAdmin, v))
+	@layout(u.Lang.T("Library"), prefix, u, csrf, libraryBody(prefix, u.Lang, csrf, u.IsAdmin, v))
 }
 
-templ libraryBody(prefix, csrf string, admin bool, v LibraryView) {
+templ libraryBody(prefix string, lang Lang, csrf string, admin bool, v LibraryView) {
 	if v.Problem != "" {
-		<p class="error" role="alert">{ v.Problem }</p>
+		<p class="error" role="alert">{ lang.Error(v.Problem) }</p>
 	}
 	if v.Notice != "" {
-		<p class="notice" role="status">{ v.Notice }</p>
+		<p class="notice" role="status">{ lang.Error(v.Notice) }</p>
 	}
 	// The shelf is drawn whether or not a folder is granted. A reader's
 	// own works are theirs either way (ADR-0027), and hanging the whole
@@ -21,10 +21,10 @@ templ libraryBody(prefix, csrf string, admin bool, v LibraryView) {
 	// account look like an empty server — issue #13.
 	<header class="libraryhead">
 		<div class="libraryhead-row">
-			<h1>Library</h1>
+			<h1>{ lang.T("Library") }</h1>
 			if v.HasGrant() && len(v.Folders) > 1 {
 				<form class="folderpick" method="get" action={ prefix + "library" }>
-					<label class="visually-hidden" for="folder-pick">Folder</label>
+					<label class="visually-hidden" for="folder-pick">{ lang.T("Folder") }</label>
 					<div class="folderselect-wrap">
 						<span class="folder-glyph" aria-hidden="true">@uiIcon("Folders")</span>
 						<select id="folder-pick" name="folder">
@@ -44,16 +44,16 @@ templ libraryBody(prefix, csrf string, admin bool, v LibraryView) {
 					if v.Dir != sortDirDesc {
 						<input type="hidden" name="dir" value={ v.Dir }/>
 					}
-					<noscript><button type="submit">Show</button></noscript>
+					<noscript><button type="submit">{ lang.T("Show") }</button></noscript>
 				</form>
 			}
 		</div>
 		<div class="librarycontrols">
 			if v.Selected != "" {
-				@searchForm(prefix, SearchView{FolderID: v.Selected}, false)
+				@searchForm(prefix, lang, SearchView{FolderID: v.Selected}, false)
 			}
-			@sortPicker(prefix, v)
-			@viewToggle(prefix, csrf, v.Back, v.View)
+			@sortPicker(prefix, lang, v)
+			@viewToggle(prefix, lang, csrf, v.Back, v.View)
 			if v.CanUpload {
 				<button
 					type="button"
@@ -62,10 +62,10 @@ templ libraryBody(prefix, csrf string, admin bool, v LibraryView) {
 					aria-controls="upload-dialog"
 				>
 					<span class="upload-icon" aria-hidden="true">@uiIcon("Upload")</span>
-					<span>Upload</span>
+					<span>{ lang.T("Upload") }</span>
 				</button>
 			}
-			@refreshButton()
+			@refreshButton(lang)
 		</div>
 	</header>
 	if !v.HasGrant() {
@@ -73,59 +73,56 @@ templ libraryBody(prefix, csrf string, admin bool, v LibraryView) {
 			if !v.ServerHasFolders {
 				if admin {
 					<p class="muted">
-						This server watches no folders yet. Point it at one from
-						<a href={ settingsAdminHref(prefix, settingsAdminFolders) }>Folders</a> in
-						the Settings panel, or with <code>liseur-sync admin add-folder</code>.
+						{ lang.T("This server watches no folders yet. Point it at one from") }
+						<a href={ settingsAdminHref(prefix, settingsAdminFolders) }>{ lang.T("Folders") }</a>
+						{ lang.T("in the Settings panel, or with") }
+						<code>liseur-sync admin add-folder</code>.
 					</p>
 				} else {
 					<p class="muted">
-						This server watches no folders yet. An administrator points
-						it at one with <code>liseur-sync admin add-folder</code>.
+						{ lang.T("This server watches no folders yet. An administrator points it at one with") }
+						<code>liseur-sync admin add-folder</code>.
 					</p>
 				}
 			} else {
 				if admin {
 					<p class="muted">
-						This server watches folders, but none is assigned to your
-						account. Administering the server is not the same as reading
-						from it: assign one to yourself from
-						<a href={ settingsAdminHref(prefix, settingsAdminUsers) }>Users</a> in
-						the Settings panel, or with
+						{ lang.T("This server watches folders, but none is assigned to your account. Administering the server is not the same as reading from it: assign one to yourself from") }
+						<a href={ settingsAdminHref(prefix, settingsAdminUsers) }>{ lang.T("Users") }</a>
+						{ lang.T("in the Settings panel, or with") }
 						<code>liseur-sync admin assign-all-folders</code>.
 					</p>
 				} else {
 					<p class="muted">
-						This server watches folders, but none is assigned to your
-						account yet. An administrator assigns one. Anything you have
-						already been reading is still below.
+						{ lang.T("This server watches folders, but none is assigned to your account yet. An administrator assigns one. Anything you have already been reading is still below.") }
 					</p>
 				}
 			}
 		</section>
 	}
 	if v.Hero != nil {
-		@heroCard(prefix, *v.Hero)
+		@heroCard(prefix, lang, *v.Hero)
 	}
 	// The tabs over the shelf say what to show; search and ordering sit in
 	// the header. The status filters are links, so a filtered shelf is
 	// still a URL somebody can send.
 	<div class="shelfbar">
 		<div class="shelftabs">
-			<nav class="tabs" aria-label="Filter">
+			<nav class="tabs" aria-label={ lang.T("Filter") }>
 				for _, c := range v.Chips {
 					if c.Active {
-						<a class="on" href={ prefix + c.URL } aria-current="true">{ c.Label }</a>
+						<a class="on" href={ prefix + c.URL } aria-current="true">{ lang.T(c.Label) }</a>
 					} else {
-						<a href={ prefix + c.URL }>{ c.Label }</a>
+						<a href={ prefix + c.URL }>{ lang.T(c.Label) }</a>
 					}
 				}
 			</nav>
 			<div class="shelfextras">
-				<nav class="browselinks" aria-label="Browse the library">
-					<span class="muted">Browse</span>
-					<a href={ prefix + "entities/series" }>Series</a>
-					<a href={ prefix + "entities/contributors" }>Contributors</a>
-					<a href={ prefix + "entities/tags" }>Tags</a>
+				<nav class="browselinks" aria-label={ lang.T("Browse the library") }>
+					<span class="muted">{ lang.T("Browse") }</span>
+					<a href={ prefix + "entities/series" }>{ lang.T("Series") }</a>
+					<a href={ prefix + "entities/contributors" }>{ lang.T("Contributors") }</a>
+					<a href={ prefix + "entities/tags" }>{ lang.T("Tags") }</a>
 				</nav>
 				if v.View == viewGrid {
 					<form class="groupseries" method="post" action={ prefix + "preferences" }>
@@ -140,58 +137,58 @@ templ libraryBody(prefix, csrf string, admin bool, v LibraryView) {
 								value="1"
 								checked?={ v.GroupSeries }
 							/>
-							Group by series
+							{ lang.T("Group by series") }
 						</label>
-						<noscript><button type="submit">Apply</button></noscript>
+						<noscript><button type="submit">{ lang.T("Apply") }</button></noscript>
 					</form>
 				}
 			</div>
 		</div>
 	</div>
-	<section class="libraryshelf" aria-label="Books">
+	<section class="libraryshelf" aria-label={ lang.T("Books") }>
 		if v.View == viewList {
 			if len(v.Rows) == 0 {
-				@libraryEmpty(v)
+				@libraryEmpty(lang, v)
 			} else {
-				@libraryTable(prefix, csrf, v)
+				@libraryTable(prefix, lang, csrf, v)
 			}
 		} else {
 			if (v.groupedGrid() && len(v.Entries) == 0 && v.NextURL == "") ||
 				(!v.groupedGrid() && len(v.Rows) == 0) {
-				@libraryEmpty(v)
+				@libraryEmpty(lang, v)
 			} else {
 				<div class="grid">
-					@libraryFragment(prefix, csrf, v)
+					@libraryFragment(prefix, lang, csrf, v)
 				</div>
 			}
 		}
 	</section>
 	if v.CanUpload {
-		@uploadDialog(prefix, csrf, v.Selected)
+		@uploadDialog(prefix, lang, csrf, v.Selected)
 	}
 }
 
 // sortPicker orders the shelf. Choosing a field resets the direction to
 // that field's default, as the old toggle did; the arrow beside it
 // reverses whatever is chosen.
-templ sortPicker(prefix string, v LibraryView) {
+templ sortPicker(prefix string, lang Lang, v LibraryView) {
 	<form class="sortpick" method="get" action={ prefix + "library" }>
 		if v.Selected != "" {
 			<input type="hidden" name="folder" value={ v.Selected }/>
 		}
 		<input type="hidden" name="filter" value={ v.Filter }/>
-		<label class="visually-hidden" for="sort-pick">Sort by</label>
+		<label class="visually-hidden" for="sort-pick">{ lang.T("Sort by") }</label>
 		<select id="sort-pick" name="sort">
-			<option value={ sortRecent } selected?={ v.Sort == sortRecent }>Recently added</option>
-			<option value={ sortLastRead } selected?={ v.Sort == sortLastRead }>Last read</option>
+			<option value={ sortRecent } selected?={ v.Sort == sortRecent }>{ lang.T("Recently added") }</option>
+			<option value={ sortLastRead } selected?={ v.Sort == sortLastRead }>{ lang.T("Last read") }</option>
 		</select>
-		<noscript><button type="submit">Sort</button></noscript>
+		<noscript><button type="submit">{ lang.T("Sort") }</button></noscript>
 	</form>
 	<a
 		class="iconbtn sortdir"
 		href={ prefix + v.DirURL }
-		title={ dirLabel(v.Dir) + " (click to reverse)" }
-		aria-label={ "Sort direction: " + dirLabel(v.Dir) + ". Reverse it." }
+		title={ lang.T("%s (click to reverse)", lang.T(dirLabel(v.Dir))) }
+		aria-label={ lang.T("Sort direction: %s. Reverse it.", lang.T(dirLabel(v.Dir))) }
 	>
 		<span aria-hidden="true">{ dirArrow(v.Dir) }</span>
 	</a>
@@ -200,34 +197,34 @@ templ sortPicker(prefix string, v LibraryView) {
 // libraryEmpty says why the shelf is empty, which depends entirely on
 // what was asked for: an empty catalog, an empty filter and a folder
 // nobody assigned are three problems with three different answers.
-templ libraryEmpty(v LibraryView) {
+templ libraryEmpty(lang Lang, v LibraryView) {
 	switch v.Filter {
 		case filterReading:
-			@emptyState("Nothing in progress", "Books you have started and not finished appear here.", "", "")
+			@emptyState(lang.T("Nothing in progress"), lang.T("Books you have started and not finished appear here."), "", "")
 		case filterFinished:
-			@emptyState("Nothing finished yet", "Books you have read to the end appear here.", "", "")
+			@emptyState(lang.T("Nothing finished yet"), lang.T("Books you have read to the end appear here."), "", "")
 		case filterWantToRead:
-			@emptyState("Nothing waiting to be read", "Books you marked to read later appear here.", "", "")
+			@emptyState(lang.T("Nothing waiting to be read"), lang.T("Books you marked to read later appear here."), "", "")
 		case filterPaused:
-			@emptyState("Nothing paused", "Books you put down for now appear here.", "", "")
+			@emptyState(lang.T("Nothing paused"), lang.T("Books you put down for now appear here."), "", "")
 		case filterDidNotFinish:
-			@emptyState("Nothing put aside", "Books you marked as not finished appear here.", "", "")
+			@emptyState(lang.T("Nothing put aside"), lang.T("Books you marked as not finished appear here."), "", "")
 		case filterUnread:
-			@emptyState("Nothing unread", "Every book here has been opened at least once.", "", "")
+			@emptyState(lang.T("Nothing unread"), lang.T("Every book here has been opened at least once."), "", "")
 		case filterAudio:
-			@emptyState("No audiobooks yet", "Books with an audiobook appear here. Add an .m4b from a book's page, or put one beside the book in its folder.", "", "")
+			@emptyState(lang.T("No audiobooks yet"), lang.T("Books with an audiobook appear here. Add an .m4b from a book's page, or put one beside the book in its folder."), "", "")
 		case filterHere:
 			if v.CatalogUnavailable() {
 				if v.ServerHasFolders {
-					@emptyState("No folder is assigned to you", "This server watches folders. An administrator decides which of them are yours.", "", "")
+					@emptyState(lang.T("No folder is assigned to you"), lang.T("This server watches folders. An administrator decides which of them are yours."), "", "")
 				} else {
-					@emptyState("This server watches no folders", "Books appear here once an administrator points the server at a directory.", "", "")
+					@emptyState(lang.T("This server watches no folders"), lang.T("Books appear here once an administrator points the server at a directory."), "", "")
 				}
 			} else {
-				@emptyState("No files on this server", "Books appear here as this server reads the folders it watches.", "", "")
+				@emptyState(lang.T("No files on this server"), lang.T("Books appear here as this server reads the folders it watches."), "", "")
 			}
 		default:
-			@emptyState("Nothing here yet", "Add books to a watched folder, or sync reading progress from Liseur or KOReader.", "", "")
+			@emptyState(lang.T("Nothing here yet"), lang.T("Add books to a watched folder, or sync reading progress from Liseur or KOReader."), "", "")
 	}
 }
 
@@ -236,9 +233,9 @@ templ libraryEmpty(v LibraryView) {
 // to a half-read book is the single most common reason to open this
 // page, and hunting for it among four hundred covers is the thing this
 // removes.
-templ heroCard(prefix string, row LibraryRow) {
+templ heroCard(prefix string, lang Lang, row LibraryRow) {
 	<section class="resume" aria-labelledby="resume-title">
-		<a class="art" href={ row.href(prefix) } title={ row.hint() } tabindex="-1" aria-hidden="true">
+		<a class="art" href={ row.href(prefix) } title={ row.hintIn(lang) } tabindex="-1" aria-hidden="true">
 			<img
 				src={ prefix + "books/" + row.BookID + "/cover?size=full" }
 				alt=""
@@ -249,31 +246,31 @@ templ heroCard(prefix string, row LibraryRow) {
 			/>
 		</a>
 		<div class="herotext">
-			<p class="herolabel">Continue reading</p>
-			<h2 id="resume-title"><a class="title" href={ row.href(prefix) }>{ orPlaceholder(row.Title) }</a></h2>
+			<p class="herolabel">{ lang.T("Continue reading") }</p>
+			<h2 id="resume-title"><a class="title" href={ row.href(prefix) }>{ lang.placeholder(row.Title) }</a></h2>
 			if row.Author != "" {
 				<p class="by">{ row.Author }</p>
 			}
 			if row.Progression != nil || row.LastActive != "" {
 				<div class="herotrack">
 					if row.Progression != nil {
-						@progressBar("bar", *row.Progression)
+						@progressBar(lang, "bar", *row.Progression)
 						<span class="pct">{ pctProgression(*row.Progression) }</span>
 					}
 					if row.LastActive != "" {
-						<span class="muted">{ "Last read " + row.LastActive }</span>
+						<span class="muted">{ lang.T("Last read %s", row.LastActive) }</span>
 					}
 				</div>
 			}
 			<p class="heroactions">
-				<a class="btn primary" href={ row.href(prefix) }>Resume reading</a>
+				<a class="btn primary" href={ row.href(prefix) }>{ lang.T("Resume reading") }</a>
 				if row.HasAudio {
-					<a class="btn" href={ prefix + "books/" + row.BookID + "#listen" }>Listen</a>
+					<a class="btn" href={ prefix + "books/" + row.BookID + "#listen" }>{ lang.T("Listen") }</a>
 				}
 				if row.WorkID != "" {
-					<a class="quiet" href={ prefix + "works/" + row.WorkID }>Reading log</a>
+					<a class="quiet" href={ prefix + "works/" + row.WorkID }>{ lang.T("Reading log") }</a>
 				}
-				<a class="quiet" href={ prefix + "books/" + row.BookID }>Book details</a>
+				<a class="quiet" href={ prefix + "books/" + row.BookID }>{ lang.T("Book details") }</a>
 			</p>
 		</div>
 	</section>
@@ -285,18 +282,18 @@ templ heroCard(prefix string, row LibraryRow) {
 //
 // The sentinel is a link first and a trigger second: with scripting off
 // it is the "next page" the table view has always had.
-templ libraryFragment(prefix, csrf string, v LibraryView) {
+templ libraryFragment(prefix string, lang Lang, csrf string, v LibraryView) {
 	if v.groupedGrid() {
 		for _, entry := range v.Entries {
 			if entry.Series != nil {
-				@librarySeriesCard(prefix, *entry.Series)
+				@librarySeriesCard(prefix, lang, *entry.Series)
 			} else if entry.Row != nil {
-				@libraryCard(prefix, csrf, *entry.Row)
+				@libraryCard(prefix, lang, csrf, *entry.Row)
 			}
 		}
 	} else {
 		for _, row := range v.Rows {
-			@libraryCard(prefix, csrf, row)
+			@libraryCard(prefix, lang, csrf, row)
 		}
 	}
 	if v.NextURL != "" {
@@ -306,10 +303,10 @@ templ libraryFragment(prefix, csrf string, v LibraryView) {
 			hx-trigger="revealed"
 			hx-swap="outerHTML"
 		>
-			<a rel="next" href={ v.NextURL }>Next page</a>
+			<a rel="next" href={ v.NextURL }>{ lang.T("Next page") }</a>
 			// The sentinel swaps itself out on success; while the fetch is
 			// in the air this is the only sign anything is happening.
-			<span class="htmx-indicator">Loading…</span>
+			<span class="htmx-indicator">{ lang.T("Loading…") }</span>
 		</div>
 	}
 }
@@ -317,12 +314,12 @@ templ libraryFragment(prefix, csrf string, v LibraryView) {
 // librarySeriesCard mirrors Liseur's compact shelf pile: the next-up
 // cover in front, two real volumes peeking out behind it, and one
 // progress segment per volume. The count is in the summary line below.
-templ librarySeriesCard(prefix string, series LibrarySeries) {
+templ librarySeriesCard(prefix string, lang Lang, series LibrarySeries) {
 	<article class="bookcard seriescard">
 		<a
 			class="seriesart"
 			href={ prefix + "entities/series/" + series.ID }
-			aria-label={ series.Name + ", " + series.Summary() }
+			aria-label={ lang.T("%s, %s", series.Name, series.SummaryIn(lang)) }
 		>
 			if len(series.BackBookIDs) > 1 {
 				<span class="stackback far">
@@ -370,12 +367,12 @@ templ librarySeriesCard(prefix string, series LibrarySeries) {
 			}
 		</div>
 		<a class="title" href={ prefix + "entities/series/" + series.ID }>
-			{ orPlaceholder(series.Name) }
+			{ lang.placeholder(series.Name) }
 		</a>
 		if series.Author != "" {
 			<span class="by">{ series.Author }</span>
 		}
-		<span class="card-activity muted">{ series.Summary() }</span>
+		<span class="card-activity muted">{ series.SummaryIn(lang) }</span>
 	</article>
 }
 
@@ -399,11 +396,11 @@ templ seriesStackCover(prefix, bookID string) {
 // an overflow-hidden box, and a panel inside it would be clipped by the
 // picture it belongs to. ui.js closes it on Escape, on a click outside,
 // and when another one opens.
-templ libraryCard(prefix, csrf string, row LibraryRow) {
+templ libraryCard(prefix string, lang Lang, csrf string, row LibraryRow) {
 	<article class="bookcard">
 		if row.BookID != "" {
 			<div class="art">
-				<a href={ row.href(prefix) } title={ row.hint() }>
+				<a href={ row.href(prefix) } title={ row.hintIn(lang) }>
 					<img
 						src={ prefix + "books/" + row.BookID + "/cover?size=full" }
 						alt=""
@@ -414,29 +411,29 @@ templ libraryCard(prefix, csrf string, row LibraryRow) {
 					/>
 				</a>
 				if row.HasAudio {
-					@audioBadge(prefix, row)
+					@audioBadge(prefix, lang, row)
 				}
 				if row.Progression != nil {
-					@progressBar("prog", *row.Progression)
+					@progressBar(lang, "prog", *row.Progression)
 				}
 			</div>
 		} else {
 			<div class="art art-text">
 				<a class="fill" href={ prefix + "works/" + row.WorkID }>
-					<span class="name">{ orPlaceholder(row.Title) }</span>
+					<span class="name">{ lang.placeholder(row.Title) }</span>
 					if row.Author != "" {
 						<span class="count">{ row.Author }</span>
 					}
 					if row.Progression != nil {
 						<span class="big">{ pctProgression(*row.Progression) }</span>
 					}
-					<span class="note">Synced elsewhere</span>
+					<span class="note">{ lang.T("Synced elsewhere") }</span>
 				</a>
 			</div>
 		}
 		<div class="caption">
-			<a class="title" href={ row.href(prefix) }>{ orPlaceholder(row.Title) }</a>
-			@bookMenu(prefix, csrf, row)
+			<a class="title" href={ row.href(prefix) }>{ lang.placeholder(row.Title) }</a>
+			@bookMenu(prefix, lang, csrf, row)
 		</div>
 		if row.Author != "" {
 			<span class="by">{ row.Author }</span>
@@ -444,21 +441,21 @@ templ libraryCard(prefix, csrf string, row LibraryRow) {
 			<span class="by muted">{ row.Added }</span>
 		}
 		if row.Pending {
-			<span class="card-activity muted">pending</span>
+			<span class="card-activity muted">{ lang.T("pending") }</span>
 		} else if row.LastActive != "" {
-			<span class="card-activity muted">{ "Read " + row.LastActive }</span>
+			<span class="card-activity muted">{ lang.T("Read %s", row.LastActive) }</span>
 		}
 	</article>
 }
 
 // audioBadge marks a cover whose book has an audiobook, and is the
 // shortest way to it: the details page, scrolled to the player.
-templ audioBadge(prefix string, row LibraryRow) {
+templ audioBadge(prefix string, lang Lang, row LibraryRow) {
 	<a
 		class="audio-badge"
 		href={ prefix + "books/" + row.BookID + "#listen" }
-		title="Listen to the audiobook"
-		aria-label={ "Listen to the audiobook of " + orPlaceholder(row.Title) }
+		title={ lang.T("Listen to the audiobook") }
+		aria-label={ lang.T("Listen to the audiobook of %s", lang.placeholder(row.Title)) }
 	>
 		@uiIcon("Audiobookshelf")
 	</a>
@@ -467,32 +464,32 @@ templ audioBadge(prefix string, row LibraryRow) {
 // bookMenu is everything a card can do besides reading. "Download"
 // serves the stored file as it sits in the folder, so it names the
 // format when it knows one.
-templ bookMenu(prefix, csrf string, row LibraryRow) {
+templ bookMenu(prefix string, lang Lang, csrf string, row LibraryRow) {
 	<details class="bookmenu">
-		<summary title="More actions" aria-label={ "More actions for " + orPlaceholder(row.Title) }>
+		<summary title={ lang.T("More actions") } aria-label={ lang.T("More actions for %s", lang.placeholder(row.Title)) }>
 			<span aria-hidden="true">⋯</span>
 		</summary>
 		<div class="menu">
 			if row.BookID != "" {
-				<a href={ prefix + "books/" + row.BookID }>Book details</a>
+				<a href={ prefix + "books/" + row.BookID }>{ lang.T("Book details") }</a>
 				if row.HasAudio {
-					<a href={ prefix + "books/" + row.BookID + "#listen" }>Listen to the audiobook</a>
+					<a href={ prefix + "books/" + row.BookID + "#listen" }>{ lang.T("Listen to the audiobook") }</a>
 				}
-				@markBookForm(prefix, csrf, row.BookID, row.Finished())
+				@markBookForm(prefix, lang, csrf, row.BookID, row.Finished())
 			}
 			if row.WorkID != "" {
-				<a href={ prefix + "works/" + row.WorkID }>Reading log</a>
-				<a href={ prefix + "works/" + row.WorkID + "#sessions" }>Sessions</a>
+				<a href={ prefix + "works/" + row.WorkID }>{ lang.T("Reading log") }</a>
+				<a href={ prefix + "works/" + row.WorkID + "#sessions" }>{ lang.T("Sessions") }</a>
 			}
 			if row.CanGet && row.BookID != "" {
 				if row.CanRead {
-					<a href={ prefix + "books/" + row.BookID + "/download" }>Download EPUB</a>
+					<a href={ prefix + "books/" + row.BookID + "/download" }>{ lang.T("Download EPUB") }</a>
 				} else {
-					<a href={ prefix + "books/" + row.BookID + "/download" }>Download file</a>
+					<a href={ prefix + "books/" + row.BookID + "/download" }>{ lang.T("Download file") }</a>
 				}
 			}
 			if row.Bookless {
-				@deleteWorkForm(prefix, csrf, row.WorkID, "closest article")
+				@deleteWorkForm(prefix, lang, csrf, row.WorkID, "closest article")
 			}
 		</div>
 	</details>
@@ -507,7 +504,7 @@ templ bookMenu(prefix, csrf string, row LibraryRow) {
 // book is merely missing keeps its "synced elsewhere" tile and no
 // button, because that absence is about a disk rather than a decision
 // (ADR-0024).
-templ deleteWorkForm(prefix, csrf, workID, target string) {
+templ deleteWorkForm(prefix string, lang Lang, csrf, workID, target string) {
 	<form
 		class="inline-delete"
 		method="post"
@@ -515,19 +512,19 @@ templ deleteWorkForm(prefix, csrf, workID, target string) {
 		hx-post={ prefix + "works/" + workID + "/delete" }
 		hx-target={ target }
 		hx-swap="outerHTML"
-		hx-confirm="Delete this book's reading history? A device still syncing this book will bring it back as a new entry."
+		hx-confirm={ lang.T("Delete this book's reading history? A device still syncing this book will bring it back as a new entry.") }
 	>
 		<input type="hidden" name="csrf" value={ csrf }/>
-		<button class="linkish danger" type="submit">Delete reading history</button>
+		<button class="linkish danger" type="submit">{ lang.T("Delete reading history") }</button>
 	</form>
 }
 
 // libraryTable is the same rows for the times when scanning five
 // thousand titles beats looking at five thousand pictures.
-templ libraryTable(prefix, csrf string, v LibraryView) {
+templ libraryTable(prefix string, lang Lang, csrf string, v LibraryView) {
 	<table>
 		<thead>
-			<tr><th scope="col"></th><th scope="col">Title</th><th scope="col">Progress</th><th scope="col">Last read</th><th scope="col">Added</th><th scope="col"></th></tr>
+			<tr><th scope="col"></th><th scope="col">{ lang.T("Title") }</th><th scope="col">{ lang.T("Progress") }</th><th scope="col">{ lang.T("Last read") }</th><th scope="col">{ lang.T("Added") }</th><th scope="col"></th></tr>
 		</thead>
 		for _, row := range v.Rows {
 			<tr>
@@ -546,15 +543,15 @@ templ libraryTable(prefix, csrf string, v LibraryView) {
 					}
 				</td>
 				<td>
-					<a href={ row.href(prefix) }>{ orPlaceholder(row.Title) }</a>
+					<a href={ row.href(prefix) }>{ lang.placeholder(row.Title) }</a>
 					if row.HasAudio {
-						<a class="audio-tag" href={ prefix + "books/" + row.BookID + "#listen" } title="Listen to the audiobook">
+						<a class="audio-tag" href={ prefix + "books/" + row.BookID + "#listen" } title={ lang.T("Listen to the audiobook") }>
 							@uiIcon("Audiobookshelf")
-							<span>Audiobook</span>
+							<span>{ lang.T("Audiobook") }</span>
 						</a>
 					}
 					if row.Pending {
-						<span class="muted">pending</span>
+						<span class="muted">{ lang.T("pending") }</span>
 					}
 					if row.Author != "" {
 						<span class="by">{ row.Author }</span>
@@ -562,7 +559,7 @@ templ libraryTable(prefix, csrf string, v LibraryView) {
 				</td>
 				<td>
 					if row.Progression != nil {
-						@progressBar("bar", *row.Progression)
+						@progressBar(lang, "bar", *row.Progression)
 						{ pctProgression(*row.Progression) }
 					} else {
 						<span class="muted">—</span>
@@ -571,19 +568,19 @@ templ libraryTable(prefix, csrf string, v LibraryView) {
 				<td>{ orDash(row.LastActive) }</td>
 				<td>{ orDash(row.Added) }</td>
 				<td>
-					<a href={ row.detailURL(prefix) }>Details</a>
+					<a href={ row.detailURL(prefix) }>{ lang.T("Details") }</a>
 					if row.BookID != "" {
-						@markBookForm(prefix, csrf, row.BookID, row.Finished())
+						@markBookForm(prefix, lang, csrf, row.BookID, row.Finished())
 					}
 					if row.Bookless {
-						@deleteWorkForm(prefix, csrf, row.WorkID, "closest tr")
+						@deleteWorkForm(prefix, lang, csrf, row.WorkID, "closest tr")
 					}
 				</td>
 			</tr>
 		}
 	</table>
 	if v.NextURL != "" {
-		<p><a rel="next" href={ v.NextURL }>Next page</a></p>
+		<p><a rel="next" href={ v.NextURL }>{ lang.T("Next page") }</a></p>
 	}
 }
 
@@ -594,14 +591,14 @@ templ libraryTable(prefix, csrf string, v LibraryView) {
 // hidden field, because the handler has to check it before the body is
 // read and the body is a whole book: a field would mean buffering the
 // upload to find the token that says whether to accept the upload.
-templ uploadDialog(prefix, csrf, folder string) {
+templ uploadDialog(prefix string, lang Lang, csrf, folder string) {
 	<dialog id="upload-dialog" class="upload-dialog folder-dialog" aria-labelledby="upload-dialog-title">
 		<div class="dialog-head">
 			<div>
-				<h2 id="upload-dialog-title">Upload books</h2>
+				<h2 id="upload-dialog-title">{ lang.T("Upload books") }</h2>
 			</div>
 			<form method="dialog">
-				<button type="submit" class="dialog-close" aria-label="Close">✕</button>
+				<button type="submit" class="dialog-close" aria-label={ lang.T("Close") }>✕</button>
 			</form>
 		</div>
 		<form
@@ -614,9 +611,9 @@ templ uploadDialog(prefix, csrf, folder string) {
 			<label for="upload-dialog-file" class="upload-dropzone" id="upload-dropzone">
 				<span class="upload-dropzone-glyph" aria-hidden="true">@uiIcon("Upload")</span>
 				<p class="upload-dropzone-prompt">
-					<strong>Drop EPUB files here</strong> or <span class="upload-browse-link">browse files</span>
+					<strong>{ lang.T("Drop EPUB files here") }</strong> { lang.T("or") } <span class="upload-browse-link">{ lang.T("browse files") }</span>
 				</p>
-				<p class="upload-dropzone-hint muted">Select one or multiple .epub books</p>
+				<p class="upload-dropzone-hint muted">{ lang.T("Select one or multiple .epub books") }</p>
 				<input
 					id="upload-dialog-file"
 					class="visually-hidden"
@@ -630,12 +627,12 @@ templ uploadDialog(prefix, csrf, folder string) {
 			<div class="upload-queue" id="upload-queue" hidden>
 				<div class="upload-queue-head">
 					<span class="upload-queue-count muted" id="upload-queue-count"></span>
-					<button type="button" class="btn linkish upload-queue-clear" id="upload-queue-clear">Clear all</button>
+					<button type="button" class="btn linkish upload-queue-clear" id="upload-queue-clear">{ lang.T("Clear all") }</button>
 				</div>
 				<ul class="upload-queue-list" id="upload-queue-list"></ul>
 			</div>
 			<div class="upload-dialog-actions">
-				<button type="submit" id="upload-dialog-submit" class="btn primary">Send a book</button>
+				<button type="submit" id="upload-dialog-submit" class="btn primary">{ lang.T("Send a book") }</button>
 				<span class="uploadstatus muted" role="status"></span>
 			</div>
 		</form>
@@ -652,20 +649,20 @@ templ uploadDialog(prefix, csrf, folder string) {
 //
 // Served hidden, because with no script running it would be a control
 // that does nothing. library-refresh.js reveals it.
-templ refreshButton() {
+templ refreshButton(lang Lang) {
 	<button
 		type="button"
 		class="refreshbtn"
 		data-refresh
-		title="Sync and refresh this shelf"
-		aria-label="Sync and refresh this shelf"
+		title={ lang.T("Sync and refresh this shelf") }
+		aria-label={ lang.T("Sync and refresh this shelf") }
 		hidden
 	>
 		<svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
 			<path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
 			<path d="M21 3v6h-6"></path>
 		</svg>
-		<span class="refreshlabel">Refresh</span>
+		<span class="refreshlabel">{ lang.T("Refresh") }</span>
 	</button>
 }
 
@@ -675,7 +672,7 @@ templ refreshButton() {
 // back is where to land afterwards, written the way this page would
 // write it — relative, so it survives a proxy serving the UI under a
 // subpath, and carrying the folder, filter and sort the reader had.
-templ scanButton(prefix, csrf, back string) {
+templ scanButton(prefix string, lang Lang, csrf, back string) {
 	<form
 		class="scanform"
 		method="post"
@@ -685,9 +682,9 @@ templ scanButton(prefix, csrf, back string) {
 	>
 		<input type="hidden" name="csrf" value={ csrf }/>
 		<input type="hidden" name="back" value={ back }/>
-		<button type="submit" class="scanbtn" title="Scan for new books">
+		<button type="submit" class="scanbtn" title={ lang.T("Scan for new books") }>
 			<span class="scanicon" aria-hidden="true">↻</span>
-			<span class="scanlabel">Scan</span>
+			<span class="scanlabel">{ lang.T("Scan") }</span>
 			<span class="scanspinner" aria-hidden="true"></span>
 		</button>
 		// ui.js announces the wait here; the spinner is aria-hidden, so

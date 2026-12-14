@@ -21,7 +21,6 @@ package webui
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -74,7 +73,7 @@ func (s *Server) handleLibraryScan(
 		return
 	}
 	if len(folders) == 0 {
-		s.scanDone(w, r, back, "No watched folders to scan.", "")
+		s.scanDone(w, r, back, langOf(r).T("No watched folders to scan."), "")
 		return
 	}
 
@@ -84,10 +83,10 @@ func (s *Server) handleLibraryScan(
 	if err != nil {
 		slog.ErrorContext(r.Context(), "scan failed",
 			"actor_id", u.ID, "error", err)
-		s.scanDone(w, r, back, "", scanProblem(ctx, err, u.IsAdmin))
+		s.scanDone(w, r, back, "", scanProblem(langOf(r), ctx, err, u.IsAdmin))
 		return
 	}
-	s.scanDone(w, r, back, scanNotice(res, "Catalog is up to date."), "")
+	s.scanDone(w, r, back, scanNotice(langOf(r), res, "Catalog is up to date."), "")
 }
 
 // scanProblem turns a failed pass into a sentence. An administrator gets
@@ -95,48 +94,49 @@ func (s *Server) handleLibraryScan(
 // directory". Everybody else gets a sentence with no filesystem in it:
 // a reconcile error names the folder's root path, and that path is a
 // filesystem oracle a reader is never shown.
-func scanProblem(ctx context.Context, err error, admin bool) string {
+func scanProblem(l Lang, ctx context.Context, err error, admin bool) string {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		// The deadline cancels the pass rather than detaching it, so
 		// this must not promise that it carries on. A folder it did not
 		// finish is left exactly as it was, because a pass gives up
 		// before it writes anything; folders it did finish are saved.
-		return "that scan ran out of time and stopped; " +
-			"what it finished is saved, and the next pass picks up the rest"
+		return l.T("that scan ran out of time and stopped; what it finished is saved, and the next pass picks up the rest")
 	}
 	if admin {
 		// A joined error is newline-separated, and this ends up in one
 		// line of a flash.
-		return "scan failed: " + strings.ReplaceAll(err.Error(), "\n", "; ")
+		return l.T("scan failed: %s", strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
-	return "that scan could not finish; an administrator can see why"
+	return l.T("that scan could not finish; an administrator can see why")
 }
 
 // scanNotice says what a pass changed. Every counter is named, because
 // "up to date" and "nothing you asked about changed" are different
 // answers and a purge-only pass is not the former.
-func scanNotice(res store.ReconcileResult, quiet string) string {
+func scanNotice(l Lang, res store.ReconcileResult, quiet string) string {
 	if !res.Changed() {
-		return "Scan complete. " + quiet
+		// quiet is a sentence of its own, so it is translated too: a
+		// Chinese frame around an English clause reads as a bug.
+		return l.T("Scan complete. %s", l.T(quiet))
 	}
 	parts := make([]string, 0, 7)
 	for _, c := range []struct {
-		n     int
-		label string
+		n   int
+		key string
 	}{
-		{res.Added, "added"},
-		{res.Updated, "updated"},
-		{res.Replaced, "replaced"},
-		{res.Missing, "missing"},
-		{res.Returned, "returned"},
-		{res.Purged, "purged"},
-		{res.Rekeyed, "rekeyed"},
+		{res.Added, "%d added"},
+		{res.Updated, "%d updated"},
+		{res.Replaced, "%d replaced"},
+		{res.Missing, "%d missing"},
+		{res.Returned, "%d returned"},
+		{res.Purged, "%d purged"},
+		{res.Rekeyed, "%d rekeyed"},
 	} {
 		if c.n > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", c.n, c.label))
+			parts = append(parts, l.T(c.key, c.n))
 		}
 	}
-	return "Scan complete: " + strings.Join(parts, ", ") + "."
+	return l.T("Scan complete: %s.", strings.Join(parts, l.sep()))
 }
 
 // allFolders returns every folder watched by this server. The empty

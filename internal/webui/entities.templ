@@ -35,36 +35,36 @@ type EntityBooksView struct {
 }
 
 templ entitiesPage(prefix string, u userCtx, csrf string, v EntitiesView) {
-	@layout(v.Heading, prefix, u, csrf, entitiesBody(prefix, csrf, v))
+	@layout(v.Heading, prefix, u, csrf, entitiesBody(prefix, u.Lang, csrf, v))
 }
 
-templ entitiesBody(prefix, csrf string, v EntitiesView) {
+templ entitiesBody(prefix string, lang Lang, csrf string, v EntitiesView) {
 	<div class="toolbar">
 		<h1>{ v.Heading }</h1>
 		<span class="spacer"></span>
-		@viewToggle(prefix, csrf, v.Back, v.View)
+		@viewToggle(prefix, lang, csrf, v.Back, v.View)
 	</div>
 	if v.Problem != "" {
-		<p class="error" role="alert">{ v.Problem }</p>
+		<p class="error" role="alert">{ lang.Error(v.Problem) }</p>
 	}
 	if v.Notice != "" {
-		<p class="notice" role="status">{ v.Notice }</p>
+		<p class="notice" role="status">{ lang.Error(v.Notice) }</p>
 	}
 	<section class="card">
 		if len(v.Entities) == 0 {
-			@emptyState("Nothing here yet", "These appear as the folder is read.", "", "")
+			@emptyState(lang.T("Nothing here yet"), lang.T("These appear as the folder is read."), "", "")
 		} else if v.View == viewGrid {
 			<div class="grid">
 				for _, e := range v.Entities {
-					@entityCard(prefix, v, e)
+					@entityCard(prefix, lang, v, e)
 				}
 			</div>
 		} else {
 			<table>
 				<thead>
 					<tr>
-						<th scope="col">Name</th>
-						<th scope="col">Books</th>
+						<th scope="col">{ lang.T("Name") }</th>
+						<th scope="col">{ lang.T("Books") }</th>
 					</tr>
 				</thead>
 				for _, e := range v.Entities {
@@ -74,45 +74,45 @@ templ entitiesBody(prefix, csrf string, v EntitiesView) {
 								{ e.Name }
 							</a>
 						</td>
-						<td>{ plural(e.BookCount, "book") }</td>
+						<td>{ lang.Plural(e.BookCount, "book") }</td>
 					</tr>
 				}
 			</table>
 		}
 		if v.NextURL != "" {
-			<p><a rel="next" href={ prefix + v.NextURL }>Next page</a></p>
+			<p><a rel="next" href={ prefix + v.NextURL }>{ lang.T("Next page") }</a></p>
 		}
 	</section>
-	<p><a href={ prefix + "library" }>Back to the library</a></p>
+	<p><a href={ prefix + "library" }>{ lang.T("Back to the library") }</a></p>
 }
 
 templ entityBooksPage(prefix string, u userCtx, csrf string, v EntityBooksView) {
-	@layout(v.Heading, prefix, u, csrf, entityBooksBody(prefix, csrf, v))
+	@layout(v.Heading, prefix, u, csrf, entityBooksBody(prefix, u.Lang, csrf, v))
 }
 
-templ entityBooksBody(prefix, csrf string, v EntityBooksView) {
+templ entityBooksBody(prefix string, lang Lang, csrf string, v EntityBooksView) {
 	<div class="toolbar">
-		<h1>{ v.Heading }</h1>
+		<h1>{ lang.T(v.Heading) }</h1>
 		<span class="spacer"></span>
-		@viewToggle(prefix, csrf, v.Back, v.View)
+		@viewToggle(prefix, lang, csrf, v.Back, v.View)
 	</div>
 	<section class="card">
 		if len(v.Books) == 0 {
-			@emptyState("Nothing here", "No book in this folder claims it any more.", "", "")
+			@emptyState(lang.T("Nothing here"), lang.T("No book in this folder claims it any more."), "", "")
 		} else if v.View == viewGrid {
 			<div class="grid">
 				for _, b := range v.Books {
-					@bookCard(prefix, b)
+					@bookCard(prefix, lang, b)
 				}
 			</div>
 		} else {
 			<table>
 				<thead>
-					<tr><th scope="col">Title</th><th scope="col">Added</th></tr>
+					<tr><th scope="col">{ lang.T("Title") }</th><th scope="col">{ lang.T("Added") }</th></tr>
 				</thead>
 				for _, b := range v.Books {
 					<tr>
-						<td><a href={ prefix + "books/" + b.ID }>{ orPlaceholder(b.Title) }</a></td>
+						<td><a href={ prefix + "books/" + b.ID }>{ lang.placeholder(b.Title) }</a></td>
 						<td>{ b.Added }</td>
 					</tr>
 				}
@@ -124,9 +124,9 @@ templ entityBooksBody(prefix, csrf string, v EntityBooksView) {
 	</section>
 	<p>
 		<a href={ prefix + "entities/" + v.Kind }>
-			All { v.Kind }
+			{ lang.T("All %s", lang.T(v.Singular)) }
 		</a>
 		{ " · " }
-		<a href={ prefix + "library" }>Back to the library</a>
+		<a href={ prefix + "library" }>{ lang.T("Back to the library") }</a>
 	</p>
 }

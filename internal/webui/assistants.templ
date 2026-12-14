@@ -4,11 +4,11 @@ import "strings"
 import "github.com/chmouel/liseur-sync/internal/store"
 
 templ consentPage(prefix string, u userCtx, csrf string, v consentView) {
-	@layout("Connect "+v.Request.Client.Name, prefix, u, csrf, consentBody(prefix, csrf, v))
+	@layout("Connect "+v.Request.Client.Name, prefix, u, csrf, consentBody(prefix, u.Lang, csrf, v))
 }
 
-templ consentBody(prefix string, csrf string, v consentView) {
-	@authFrame(prefix) {
+templ consentBody(prefix string, lang Lang, csrf string, v consentView) {
+	@authFrame(prefix, lang) {
 		<h1>Connect { v.Request.Client.Name }?</h1>
 		<p class="auth-intro">
 			{ v.Request.Client.Name } is asking to read from the account <b>{ v.Account }</b>. It can only read. It cannot change, upload or delete anything.
@@ -51,11 +51,11 @@ templ consentBody(prefix string, csrf string, v consentView) {
 }
 
 templ oauthContinuePage(prefix string, u userCtx, self string, client string) {
-	@layout("Connect "+client, prefix, u, "", oauthContinueBody(prefix, self, client))
+	@layout("Connect "+client, prefix, u, "", oauthContinueBody(prefix, u.Lang, self, client))
 }
 
-templ oauthContinueBody(prefix string, self string, client string) {
-	@authFrame(prefix) {
+templ oauthContinueBody(prefix string, lang Lang, self string, client string) {
+	@authFrame(prefix, lang) {
 		<h1>Connect { client }</h1>
 		<p class="auth-intro">{ client } sent you here to ask for access to your books. Continue to sign in, or to confirm if you already are.</p>
 		<p><a class="btn primary" href={ templ.SafeURL(self) }>Continue</a></p>
@@ -63,11 +63,11 @@ templ oauthContinueBody(prefix string, self string, client string) {
 }
 
 templ oauthErrorPage(prefix string, u userCtx, msg string) {
-	@layout("Cannot connect", prefix, u, "", oauthErrorBody(prefix, msg))
+	@layout("Cannot connect", prefix, u, "", oauthErrorBody(prefix, u.Lang, msg))
 }
 
-templ oauthErrorBody(prefix string, msg string) {
-	@authFrame(prefix) {
+templ oauthErrorBody(prefix string, lang Lang, msg string) {
+	@authFrame(prefix, lang) {
 		<h1>This connection cannot continue</h1>
 		<p class="error" role="alert">{ msg }</p>
 		<p class="muted">Nothing was shared. If you expected this to work, ask the administrator of this server whether the application is allowed.</p>

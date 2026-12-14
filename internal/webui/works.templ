@@ -32,11 +32,12 @@ func (w WorkRow) readURL(prefix string) string {
 
 // workCardHint says what the cover will do, since it does two different
 // things depending on whether there is a file here to open.
-func workCardHint(w WorkRow) string {
+func workCardHint(l Lang, w WorkRow) string {
+	title := l.placeholder(w.Title)
 	if w.CanRead && w.BookID != "" {
-		return "Continue reading " + orPlaceholder(w.Title)
+		return l.T("Continue reading %s", title)
 	}
-	return orPlaceholder(w.Title)
+	return title
 }
 
 type WorkDetail struct {
@@ -92,43 +93,43 @@ func annColorClass(color string) string {
 }
 
 templ workPage(prefix string, u userCtx, csrf string, d WorkDetail, ops []OpRow, sessions []SessionRow, anns []AnnotationRow) {
-	@layout(orPlaceholder(d.Work.Title), prefix, u, csrf, workBody(prefix, csrf, d, ops, sessions, anns))
+	@layout(u.Lang.placeholder(d.Work.Title), prefix, u, csrf, workBody(prefix, u.Lang, csrf, d, ops, sessions, anns))
 }
 
-templ workBody(prefix, csrf string, d WorkDetail, ops []OpRow, sessions []SessionRow, anns []AnnotationRow) {
-	<h1>{ orPlaceholder(d.Work.Title) }</h1>
+templ workBody(prefix string, lang Lang, csrf string, d WorkDetail, ops []OpRow, sessions []SessionRow, anns []AnnotationRow) {
+	<h1>{ lang.placeholder(d.Work.Title) }</h1>
 	if d.Work.Author != "" {
 		<p class="muted">{ d.Work.Author }</p>
 	}
 	if d.BookID != "" {
 		<p class="rowlinks">
 			if d.CanRead {
-				<a class="btn primary" href={ prefix + "books/" + d.BookID + "/read" }>Read</a>
+				<a class="btn primary" href={ prefix + "books/" + d.BookID + "/read" }>{ lang.T("Read") }</a>
 			}
-			<a class="btn" href={ prefix + "books/" + d.BookID }>Book details</a>
+			<a class="btn" href={ prefix + "books/" + d.BookID }>{ lang.T("Book details") }</a>
 		</p>
 	}
 	<section class="cards" id="stats">
-		<div class="stat"><span class="stat-icon">@uiIcon("Library")</span><span class="num">{ pct(d.CurrentProg) }</span><span class="lbl">read</span></div>
-		<div class="stat"><span class="stat-icon">@uiIcon("Minutes")</span><span class="num words">{ d.Duration }</span><span class="lbl">time spent reading</span></div>
+		<div class="stat"><span class="stat-icon">@uiIcon("Library")</span><span class="num">{ pct(d.CurrentProg) }</span><span class="lbl">{ lang.T("read") }</span></div>
+		<div class="stat"><span class="stat-icon">@uiIcon("Minutes")</span><span class="num words">{ d.Duration }</span><span class="lbl">{ lang.T("time spent reading") }</span></div>
 		if d.Pages > 0 {
-			<div class="stat"><span class="stat-icon">@uiIcon("Pages")</span><span class="num">{ f0(d.Pages) }</span><span class="lbl">pages</span></div>
+			<div class="stat"><span class="stat-icon">@uiIcon("Pages")</span><span class="num">{ f0(d.Pages) }</span><span class="lbl">{ lang.T("pages") }</span></div>
 		}
-		<div class="stat"><span class="stat-icon">@uiIcon("Sessions")</span><span class="num">{ i2s(d.Sessions) }</span><span class="lbl">sittings</span></div>
+		<div class="stat"><span class="stat-icon">@uiIcon("Sessions")</span><span class="num">{ i2s(d.Sessions) }</span><span class="lbl">{ lang.T("sittings") }</span></div>
 		if d.Started != "" {
-			<div class="stat"><span class="stat-icon">@uiIcon("Calendar")</span><span class="num words">{ d.Started }</span><span class="lbl">started</span></div>
+			<div class="stat"><span class="stat-icon">@uiIcon("Calendar")</span><span class="num words">{ d.Started }</span><span class="lbl">{ lang.T("started") }</span></div>
 		}
 		if d.ReadingFor != "" {
-			<div class="stat"><span class="stat-icon">@uiIcon("Span")</span><span class="num words">{ d.ReadingFor }</span><span class="lbl">reading for</span></div>
+			<div class="stat"><span class="stat-icon">@uiIcon("Span")</span><span class="num words">{ d.ReadingFor }</span><span class="lbl">{ lang.T("reading for") }</span></div>
 		}
 		if d.LastRead != "" {
-			<div class="stat"><span class="stat-icon">@uiIcon("Calendar")</span><span class="num words">{ d.LastRead }</span><span class="lbl">last read</span></div>
+			<div class="stat"><span class="stat-icon">@uiIcon("Calendar")</span><span class="num words">{ d.LastRead }</span><span class="lbl">{ lang.T("last read") }</span></div>
 		}
 	</section>
 	if d.ETAHuman != "" {
 		<p class="work-eta">
 			<span class="work-eta-icon">@uiIcon("Pace")</span>
-			{ "About " + d.ETAHuman + " left, at the pace you have been reading" }
+			{ lang.T("About %s left, at the pace you have been reading", d.ETAHuman) }
 		</p>
 	}
 	// Highlights and notes synced from the reader's devices (ADR-0028),
@@ -136,7 +137,7 @@ templ workBody(prefix, csrf string, d WorkDetail, ops []OpRow, sessions []Sessio
 	// folder grants reach one to open; otherwise it is simply listed.
 	if len(anns) > 0 {
 		<section class="card" id="annotations">
-			<h2>Annotations</h2>
+			<h2>{ lang.T("Annotations") }</h2>
 			<ul class="annlist">
 				for _, an := range anns {
 					<li>
@@ -154,7 +155,7 @@ templ workBody(prefix, csrf string, d WorkDetail, ops []OpRow, sessions []Sessio
 							}
 						</span>
 						if d.CanRead && d.BookID != "" {
-							<a class="small" href={ prefix + "books/" + d.BookID + "/read" }>Open in reader</a>
+							<a class="small" href={ prefix + "books/" + d.BookID + "/read" }>{ lang.T("Open in reader") }</a>
 						}
 					</li>
 				}
@@ -166,19 +167,19 @@ templ workBody(prefix, csrf string, d WorkDetail, ops []OpRow, sessions []Sessio
 	// above but no longer exist one by one), which is why this list can
 	// be shorter than the session count.
 	<section class="card" id="sessions">
-		<h2>Sessions</h2>
+		<h2>{ lang.T("Sessions") }</h2>
 		if len(sessions) == 0 && d.Sessions == 0 {
-			<p class="muted">You have not read any of this one yet.</p>
+			<p class="muted">{ lang.T("You have not read any of this one yet.") }</p>
 		} else if len(sessions) == 0 {
 			// Every sitting has aged into a daily total. The reading
 			// happened and is counted above; it is the sitting-by-sitting
 			// record that is gone, and saying nothing was read would
 			// contradict the totals on the same page.
-			<p class="muted">No individual sittings are kept for this one any more. The totals above still count them.</p>
+			<p class="muted">{ lang.T("No individual sittings are kept for this one any more. The totals above still count them.") }</p>
 		} else {
 			<table>
 				<thead>
-					<tr><th scope="col">When</th><th scope="col">Device</th><th scope="col">Duration</th><th scope="col">Progress</th></tr>
+					<tr><th scope="col">{ lang.T("When") }</th><th scope="col">{ lang.T("Device") }</th><th scope="col">{ lang.T("Duration") }</th><th scope="col">{ lang.T("Progress") }</th></tr>
 				</thead>
 				for _, s := range sessions {
 					<tr>
@@ -192,14 +193,14 @@ templ workBody(prefix, csrf string, d WorkDetail, ops []OpRow, sessions []Sessio
 		}
 	</section>
 	<section class="card">
-		<h2>Position history</h2>
-		<p class="muted">Newest first — the operation log makes a mis-synced position recoverable.</p>
+		<h2>{ lang.T("Position history") }</h2>
+		<p class="muted">{ lang.T("Newest first — the operation log makes a mis-synced position recoverable.") }</p>
 		if len(ops) == 0 {
-			<p class="muted">No positions recorded yet.</p>
+			<p class="muted">{ lang.T("No positions recorded yet.") }</p>
 		} else {
 			<table>
 				<thead>
-					<tr><th scope="col">When</th><th scope="col">Device</th><th scope="col">Via</th><th scope="col">Progress</th></tr>
+					<tr><th scope="col">{ lang.T("When") }</th><th scope="col">{ lang.T("Device") }</th><th scope="col">{ lang.T("Via") }</th><th scope="col">{ lang.T("Progress") }</th></tr>
 				</thead>
 				for _, o := range ops {
 					<tr>
@@ -219,21 +220,17 @@ templ workBody(prefix, csrf string, d WorkDetail, ops []OpRow, sessions []Sessio
 	// (ADR-0024).
 	if d.BookID == "" {
 		<section class="card">
-			<h2>Delete</h2>
+			<h2>{ lang.T("Delete") }</h2>
 			<p class="muted">
-				This server holds no file for this book — the reading came
-				from a device. Deleting it removes these positions, these
-				sessions and the statistics above, for this account only.
-				A device still syncing this book will bring it back as a new
-				entry, starting from wherever that device is now.
+				{ lang.T("This server holds no file for this book — the reading came from a device. Deleting it removes these positions, these sessions and the statistics above, for this account only. A device still syncing this book will bring it back as a new entry, starting from wherever that device is now.") }
 			</p>
 			<form
 				method="post"
 				action={ prefix + "works/" + d.Work.ID + "/delete" }
-				hx-confirm="Delete this book's reading history? A device still syncing this book will bring it back as a new entry."
+				hx-confirm={ lang.T("Delete this book's reading history? A device still syncing this book will bring it back as a new entry.") }
 			>
 				<input type="hidden" name="csrf" value={ csrf }/>
-				<button class="danger" type="submit">Delete reading history</button>
+				<button class="danger" type="submit">{ lang.T("Delete reading history") }</button>
 			</form>
 		</section>
 	}

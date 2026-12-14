@@ -9,7 +9,6 @@ package webui
 import (
 	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -49,13 +48,15 @@ type LibrarySeriesVolume struct {
 	createdAt time.Time
 }
 
-func (s LibrarySeries) Summary() string {
-	parts := []string{plural(len(s.Volumes), "book")}
+// SummaryIn is the line under a pile, in the page's language: the
+// volume count, then how many are finished and how many are under way.
+func (s LibrarySeries) SummaryIn(l Lang) string {
+	parts := []string{l.Plural(len(s.Volumes), "book")}
 	if s.FinishedCount > 0 {
-		parts = append(parts, strconv.Itoa(s.FinishedCount)+" read")
+		parts = append(parts, l.T("%d read", s.FinishedCount))
 	}
 	if s.StartedCount > 0 {
-		parts = append(parts, strconv.Itoa(s.StartedCount)+" in progress")
+		parts = append(parts, l.T("%d in progress", s.StartedCount))
 	}
 	return strings.Join(parts, " · ")
 }
@@ -181,8 +182,8 @@ func (s *Server) librarySeriesForRows(
 		row := LibraryRow{
 			BookID:   volume.BookID,
 			Title:    volume.Title,
-			Author:   credit(authors[volume.BookID]),
-			Added:    volume.CreatedAt.In(loc).Format("Jan 2, 2006"),
+			Author:   langOf(r).credit(authors[volume.BookID]),
+			Added:    volume.CreatedAt.In(loc).Format(dateFormat(langOf(r))),
 			CanGet:   true,
 			CanRead:  isEPUB(volume.MediaType),
 			HasAudio: playable[volume.BookID],
@@ -196,7 +197,7 @@ func (s *Server) librarySeriesForRows(
 				row.Author = ws.Work.Author
 			}
 			if ws.LastActive != nil {
-				row.LastActive = ws.LastActive.In(loc).Format("Jan 2")
+				row.LastActive = ws.LastActive.In(loc).Format(dateFormatShort(langOf(r)))
 				row.lastActiveAt = ws.LastActive.Unix()
 			}
 		}

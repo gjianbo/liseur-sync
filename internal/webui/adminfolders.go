@@ -181,11 +181,11 @@ func (s *Server) handleAdminScanFolder(
 	if err != nil {
 		slog.ErrorContext(r.Context(), "scan failed",
 			"actor_id", u.ID, "folder", folder.ID, "error", err)
-		s.adminFoldersDone(w, r, a, u, Flash{Error: scanProblem(ctx, err, true)})
+		s.adminFoldersDone(w, r, a, u, Flash{Error: scanProblem(langOf(r), ctx, err, true)})
 		return
 	}
 	s.adminFoldersDone(w, r, a, u, Flash{
-		Notice: scanNotice(res, folder.Name+" is up to date."),
+		Notice: scanNotice(langOf(r), res, langOf(r).T("%s is up to date.", folder.Name)),
 	})
 }
 
@@ -227,11 +227,11 @@ func (s *Server) handleAdminScanAllFolders(
 	res, err := s.Watching.ScanFolders(ctx, folders)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "scan-all failed", "actor_id", u.ID, "error", err)
-		s.adminFoldersDone(w, r, a, u, Flash{Error: scanProblem(ctx, err, true)})
+		s.adminFoldersDone(w, r, a, u, Flash{Error: scanProblem(langOf(r), ctx, err, true)})
 		return
 	}
 	s.adminFoldersDone(w, r, a, u, Flash{
-		Notice: scanNotice(res, "All folders are up to date."),
+		Notice: scanNotice(langOf(r), res, "All folders are up to date."),
 	})
 }
 

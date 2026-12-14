@@ -73,6 +73,12 @@ type prefs struct {
 	GroupSeries bool
 	Span        insights.Span
 	Chart       string
+	// Lang is the interface language, and it is empty until somebody
+	// chooses one: an empty value means "follow the browser", which is
+	// resolved per request by langOf. Storing the guess instead would
+	// pin a machine to whatever language its browser happened to
+	// advertise on the first visit.
+	Lang Lang
 }
 
 // defaultPrefs is what a browser that has never said otherwise gets.
@@ -108,6 +114,9 @@ func readPrefs(r *http.Request) prefs {
 			if raw, ok := strings.CutPrefix(part, spanTokenPrefix); ok {
 				p.Span = insights.ParseSpan(raw)
 			}
+			if l, ok := parseLangToken(part); ok {
+				p.Lang = l
+			}
 		}
 	}
 	return p
@@ -118,10 +127,16 @@ func readPrefs(r *http.Request) prefs {
 // the same way so that a proxy stripping a subpath cannot make it apply
 // to the wrong path.
 func writePrefs(w http.ResponseWriter, r *http.Request, p prefs) {
+	value := p.Theme + "." + p.View + "." + seriesPreference(p.GroupSeries) +
+		"." + spanTokenPrefix + string(p.Span) + "." + p.Chart
+	// The language token is written only once somebody has picked one:
+	// leaving it out keeps the automatic choice automatic.
+	if p.Lang != "" {
+		value += "." + langToken(p.Lang)
+	}
 	http.SetCookie(w, &http.Cookie{
-		Name: prefsCookie,
-		Value: p.Theme + "." + p.View + "." + seriesPreference(p.GroupSeries) +
-			"." + spanTokenPrefix + string(p.Span) + "." + p.Chart,
+		Name:     prefsCookie,
+		Value:    value,
 		Path:     "/",
 		MaxAge:   365 * 24 * 60 * 60,
 		HttpOnly: false,
@@ -152,6 +167,20 @@ func (s *Server) handlePreferences(
 	switch view := r.FormValue("view"); view {
 	case viewGrid, viewList:
 		p.View = view
+	}
+	if lang := r.FormValue("lang"); lang != "" {
+		switch lang {
+		case langAuto:
+			// Back to following the browser: the token is left out of
+			// the cookie, which is how "no choice" is stored.
+			p.Lang = ""
+		default:
+			for _, l := range langs {
+				if string(l) == lang {
+					p.Lang = l
+				}
+			}
+		}
 	}
 	if r.FormValue("set") == "series" {
 		switch r.FormValue("group_series") {

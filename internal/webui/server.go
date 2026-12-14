@@ -206,15 +206,22 @@ const uiPolicy = "default-src 'self'; " +
 	"form-action 'self'; " +
 	"frame-ancestors 'none'"
 
-// pagePolicy puts the UI's policy and the two headers that go with it
-// on a response before the handler writes anything. A handler that
-// needs a different policy — the reader does — simply sets its own,
-// which replaces this one.
+// pagePolicy puts the UI's policy and the headers that go with it on a
+// response before the handler writes anything. A handler that needs a
+// different policy — the reader does — simply sets its own, which
+// replaces this one.
+//
+// Vary says the page is drawn in the language the browser asked for,
+// because it can be: with no language chosen in the preference cookie,
+// the Accept-Language header decides. Without it a cache — a proxy, a
+// browser's own back/forward store — could hand an English page to a
+// reader who asked for Chinese.
 func pagePolicy(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", uiPolicy)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Add("Vary", "Accept-Language")
 		h(w, r)
 	}
 }

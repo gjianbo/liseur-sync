@@ -118,17 +118,17 @@ type BookSeriesLine struct {
 }
 
 templ bookPage(prefix string, u userCtx, csrf string, b BookView) {
-	@layout(orPlaceholder(b.Title), prefix, u, csrf, bookBody(prefix, csrf, b))
+	@layout(u.Lang.placeholder(b.Title), prefix, u, csrf, bookBody(prefix, u.Lang, csrf, b))
 }
 
-templ bookBody(prefix, csrf string, b BookView) {
+templ bookBody(prefix string, lang Lang, csrf string, b BookView) {
 	if b.Problem != "" {
-		<p class="error" role="alert">{ b.Problem }</p>
+		<p class="error" role="alert">{ lang.Error(b.Problem) }</p>
 	}
 	if b.Notice != "" {
-		<p class="notice" role="status">{ b.Notice }</p>
+		<p class="notice" role="status">{ lang.Error(b.Notice) }</p>
 	}
-	<p class="book-back"><a href={ prefix + "library?folder=" + b.FolderID }>← Back to the library</a></p>
+	<p class="book-back"><a href={ prefix + "library?folder=" + b.FolderID }>{ lang.T("← Back to the library") }</a></p>
 	<section class="hero">
 		<div class="art">
 			<img
@@ -140,7 +140,7 @@ templ bookBody(prefix, csrf string, b BookView) {
 		</div>
 		<div class="facts">
 			<header class="book-head">
-				<h1>{ orPlaceholder(b.Title) }</h1>
+				<h1>{ lang.placeholder(b.Title) }</h1>
 				if b.Subtitle != "" {
 					<p class="subtitle">{ b.Subtitle }</p>
 				}
@@ -150,33 +150,33 @@ templ bookBody(prefix, csrf string, b BookView) {
 			</header>
 			<div class="reading-state">
 				if b.Status == reading.StatusFinished {
-					<span class="tag done">Finished</span>
+					<span class="tag done">{ lang.T("Finished") }</span>
 				} else if b.Status == reading.StatusWantToRead {
-					<span class="tag">Want to read</span>
+					<span class="tag">{ lang.T("Want to read") }</span>
 				} else if b.Status == reading.StatusPaused {
-					<span class="tag paused">Paused</span>
+					<span class="tag paused">{ lang.T("Paused") }</span>
 				} else if b.Status == reading.StatusDidNotFinish {
-					<span class="tag dnf">Did not finish</span>
+					<span class="tag dnf">{ lang.T("Did not finish") }</span>
 				} else if b.Status == reading.StatusReading && b.Progression == nil {
-					<span class="tag reading">Reading</span>
+					<span class="tag reading">{ lang.T("Reading") }</span>
 				} else if b.Status == reading.StatusReading && b.Progression != nil {
-					<span class="tag reading">Reading { pctProgression(*b.Progression) }</span>
-					@progressBar("bar", *b.Progression)
+					<span class="tag reading">{ lang.T("Reading %s", pctProgression(*b.Progression)) }</span>
+					@progressBar(lang, "bar", *b.Progression)
 				} else {
-					<span class="tag">Unread</span>
+					<span class="tag">{ lang.T("Unread") }</span>
 					if b.Progression != nil && *b.Progression > 0 {
-						<span class="muted">left at { pct(*b.Progression) }</span>
+						<span class="muted">{ lang.T("left at %s", pct(*b.Progression)) }</span>
 					}
 				}
 			</div>
 			<div class="cta">
 				if b.CanRead {
-					<a class="btn primary" href={ prefix + "books/" + b.ID + "/read" }>Read</a>
+					<a class="btn primary" href={ prefix + "books/" + b.ID + "/read" }>{ lang.T("Read") }</a>
 				}
 				if b.Audio != nil && b.Audio.Playable {
 					<a class="btn listen-btn" href="#listen">
 						<span aria-hidden="true">@uiIcon("Audiobookshelf")</span>
-						Listen
+						{ lang.T("Listen") }
 					</a>
 				}
 				if b.Spotify != nil && b.Spotify.Link != nil {
@@ -186,14 +186,14 @@ templ bookBody(prefix, csrf string, b BookView) {
 					</a>
 				}
 				if b.Present {
-					<a class="btn" href={ prefix + "books/" + b.ID + "/download" }>Download</a>
+					<a class="btn" href={ prefix + "books/" + b.ID + "/download" }>{ lang.T("Download") }</a>
 					if b.Offline {
 						<button
 							class="btn"
 							type="button"
 							data-offline-book={ b.ID }
 							data-offline-digest={ b.SHA256 }
-						>Save offline</button>
+						>{ lang.T("Save offline") }</button>
 						<span class="muted offline-status" data-offline-status={ b.ID } role="status"></span>
 					}
 				}
@@ -202,18 +202,18 @@ templ bookBody(prefix, csrf string, b BookView) {
 				<form class="reading-status-picker" method="post" action={ prefix + "books/" + b.ID + "/reading-status" }>
 					<input type="hidden" name="csrf" value={ csrf }/>
 					<label>
-						<span>Reading status</span>
+						<span>{ lang.T("Reading status") }</span>
 						<select id="book-reading-status" name="status">
-							<option value="automatic" selected?={ b.Choice == "" || b.Choice == "automatic" }>Automatic</option>
-							<option value="want_to_read" selected?={ b.Choice == "want_to_read" }>Want to read</option>
-							<option value="reading" selected?={ b.Choice == "reading" }>Reading</option>
-							<option value="paused" selected?={ b.Choice == "paused" }>Paused</option>
-							<option value="did_not_finish" selected?={ b.Choice == "did_not_finish" }>Did not finish</option>
-							<option value="read" selected?={ b.Choice == "finished" }>Finished</option>
-							<option value="unread" selected?={ b.Choice == "unread" }>Unread (reset position)</option>
+							<option value="automatic" selected?={ b.Choice == "" || b.Choice == "automatic" }>{ lang.T("Automatic") }</option>
+							<option value="want_to_read" selected?={ b.Choice == "want_to_read" }>{ lang.T("Want to read") }</option>
+							<option value="reading" selected?={ b.Choice == "reading" }>{ lang.T("Reading") }</option>
+							<option value="paused" selected?={ b.Choice == "paused" }>{ lang.T("Paused") }</option>
+							<option value="did_not_finish" selected?={ b.Choice == "did_not_finish" }>{ lang.T("Did not finish") }</option>
+							<option value="read" selected?={ b.Choice == "finished" }>{ lang.T("Finished") }</option>
+							<option value="unread" selected?={ b.Choice == "unread" }>{ lang.T("Unread (reset position)") }</option>
 						</select>
 					</label>
-					<noscript><button class="btn" type="submit">Set status</button></noscript>
+					<noscript><button class="btn" type="submit">{ lang.T("Set status") }</button></noscript>
 				</form>
 			</div>
 			<div class="book-meta">
@@ -221,7 +221,7 @@ templ bookBody(prefix, csrf string, b BookView) {
 					<div class="bookrelations">
 						if len(b.Series) > 0 {
 							<div>
-								<span class="eyebrow">Series</span>
+								<span class="eyebrow">{ lang.T("Series") }</span>
 								<div class="chips">
 									for _, c := range b.Series {
 										<a class="chip" href={ prefix + c.URL }>{ c.Name }</a>
@@ -231,7 +231,7 @@ templ bookBody(prefix, csrf string, b BookView) {
 						}
 						if len(b.Authors) > 0 {
 							<div>
-								<span class="eyebrow">Contributors</span>
+								<span class="eyebrow">{ lang.T("Contributors") }</span>
 								<div class="chips">
 									for _, c := range b.Authors {
 										<a class="chip" href={ prefix + c.URL }>{ c.Name }</a>
@@ -244,18 +244,18 @@ templ bookBody(prefix, csrf string, b BookView) {
 				<dl class="kv book-facts">
 					if b.Publisher != "" {
 						<div class="kv-item">
-							<dt>Publisher</dt>
+							<dt>{ lang.T("Publisher") }</dt>
 							<dd>{ b.Publisher }</dd>
 						</div>
 					}
 					if b.Published != "" {
 						<div class="kv-item">
-							<dt>Published</dt>
+							<dt>{ lang.T("Published") }</dt>
 							<dd>{ b.Published }</dd>
 						</div>
 					}
 					<div class="kv-item">
-						<dt>Added</dt>
+						<dt>{ lang.T("Added") }</dt>
 						<dd>{ b.Added }</dd>
 					</div>
 				</dl>
@@ -265,23 +265,23 @@ templ bookBody(prefix, csrf string, b BookView) {
 	if b.Spotify != nil {
 		<div class="book-companion-grid">
 			if b.Audio != nil || b.CanAddAudio {
-				@bookListen(prefix, csrf, b)
+				@bookListen(prefix, lang, csrf, b)
 			}
 			@bookSpotifyCard(prefix, csrf, *b.Spotify)
 		</div>
 	} else if b.Audio != nil || b.CanAddAudio {
-		@bookListen(prefix, csrf, b)
+		@bookListen(prefix, lang, csrf, b)
 	}
 	if b.Description != "" {
 		<section class="card">
-			<h2>About</h2>
+			<h2>{ lang.T("About") }</h2>
 			<div class="description">
 				@descriptionHTML(b.Description)
 			</div>
 		</section>
 	}
 	<details class="card bookorganization">
-		<summary>Library organization</summary>
+		<summary>{ lang.T("Library organization") }</summary>
 		// The editor is fetched rather than rendered: it is a store read
 		// a reader who is not editing does not need, and htmx swaps it in
 		// where this section sits. What the section says without it comes
@@ -290,10 +290,10 @@ templ bookBody(prefix, csrf string, b BookView) {
 		// link is a plain link that comes back here with the editor
 		// already open.
 		if b.SeriesAssign != nil {
-			@seriesAssignForm(prefix, csrf, *b.SeriesAssign)
+			@seriesAssignForm(prefix, lang, csrf, *b.SeriesAssign)
 		} else {
 			<div id="series-assign" class="book-organization-section">
-				<h2>Series</h2>
+				<h2>{ lang.T("Series") }</h2>
 				if len(b.SeriesNow) > 0 {
 					<p class="seriesnow">
 						for _, s := range b.SeriesNow {
@@ -311,10 +311,10 @@ templ bookBody(prefix, csrf string, b BookView) {
 					// unset one means the layers did not come back, and
 					// the section says nothing rather than something
 					// false about somebody's shelf.
-					<p>This book is in no series.</p>
+					<p>{ lang.T("This book is in no series.") }</p>
 				}
 				if b.SeriesSource != "" {
-					<p class="muted">{ seriesSourceSentence(b.SeriesSource) }</p>
+					<p class="muted">{ seriesSourceSentence(lang, b.SeriesSource) }</p>
 				}
 				if b.SeriesFolderNote != "" {
 					<p class="muted">{ b.SeriesFolderNote }</p>
@@ -326,42 +326,39 @@ templ bookBody(prefix, csrf string, b BookView) {
 						hx-get={ prefix + "books/" + b.ID + "/series" }
 						hx-target="#series-assign"
 						hx-swap="outerHTML"
-					>Change this book's series</a>
+					>{ lang.T("Change this book's series") }</a>
 				</p>
 			</div>
 		}
 		<div class="book-organization-section">
-			<h2>File</h2>
+			<h2>{ lang.T("File") }</h2>
 		if !b.Present {
 			<p class="muted">
-				The last look through this folder could not find this book's
-				file. Nothing has been deleted — it comes back on its own if
-				the file does.
+				{ lang.T("The last look through this folder could not find this book's file. Nothing has been deleted — it comes back on its own if the file does.") }
 			</p>
 			if b.Retirable {
 				<form
 					class="book-danger-form"
 					method="post"
 					action={ prefix + "books/" + b.ID + "/delete" }
-					hx-confirm="Remove this book from the catalog? Readers keep what they read, and the file on disk is untouched."
+					hx-confirm={ lang.T("Remove this book from the catalog? Readers keep what they read, and the file on disk is untouched.") }
 				>
 					<input type="hidden" name="csrf" value={ csrf }/>
-					<button class="danger" type="submit">Remove from the catalog</button>
+					<button class="danger" type="submit">{ lang.T("Remove from the catalog") }</button>
 					<span class="muted">
-						For a file that is not coming back. Anyone who read it keeps
-						their reading, as an entry only they can remove.
+						{ lang.T("For a file that is not coming back. Anyone who read it keeps their reading, as an entry only they can remove.") }
 					</span>
 				</form>
 			}
 		} else {
 			<table>
 				<thead>
-					<tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col"></th></tr>
+					<tr><th scope="col">{ lang.T("Name") }</th><th scope="col">{ lang.T("Type") }</th><th scope="col"></th></tr>
 				</thead>
 				<tr>
-					<td>{ orPlaceholder(b.Filename) }</td>
+					<td>{ lang.placeholder(b.Filename) }</td>
 					<td>{ b.MediaType }</td>
-					<td><a href={ prefix + "books/" + b.ID + "/download" }>Download</a></td>
+					<td><a href={ prefix + "books/" + b.ID + "/download" }>{ lang.T("Download") }</a></td>
 				</tr>
 			</table>
 			if b.Deletable {
@@ -369,21 +366,18 @@ templ bookBody(prefix, csrf string, b BookView) {
 					class="book-danger-form"
 					method="post"
 					action={ prefix + "books/" + b.ID + "/destroy" }
-					hx-confirm="Delete this book from the server? The file itself is deleted, for every device. This cannot be undone."
+					hx-confirm={ lang.T("Delete this book from the server? The file itself is deleted, for every device. This cannot be undone.") }
 				>
 					<input type="hidden" name="csrf" value={ csrf }/>
 					<div class="book-danger-controls">
-						<button class="danger" type="submit">Delete this book</button>
+						<button class="danger" type="submit">{ lang.T("Delete this book") }</button>
 						<label class="check muted">
 							<input type="checkbox" name="forget_reading" value="true"/>
-							Also delete my reading history for it
+							{ lang.T("Also delete my reading history for it") }
 						</label>
 					</div>
 					<span class="muted">
-						The file is deleted from this server's disk. There is no
-						trash to take it back out of. Everybody's reading survives
-						unless they remove it themselves; the box above removes
-						yours.
+						{ lang.T("The file is deleted from this server's disk. There is no trash to take it back out of. Everybody's reading survives unless they remove it themselves; the box above removes yours.") }
 					</span>
 				</form>
 			}
@@ -402,7 +396,7 @@ templ bookBody(prefix, csrf string, b BookView) {
 // unread (ADR-0066): listening again withdraws that choice, and the
 // player can only withdraw a choice it was told about when the page was
 // served.
-templ bookListen(prefix, csrf string, b BookView) {
+templ bookListen(prefix string, lang Lang, csrf string, b BookView) {
 	<section
 		id="listen"
 		class="card book-listen"
@@ -418,26 +412,26 @@ templ bookListen(prefix, csrf string, b BookView) {
 				data-reading-choice="unread"
 			}
 			data-duration={ strconv.FormatFloat(b.Audio.Seconds, 'f', -1, 64) }
-			data-title={ orPlaceholder(b.Title) }
+			data-title={ lang.placeholder(b.Title) }
 			data-artist={ b.Byline }
 			data-cover={ prefix + "books/" + b.ID + "/cover?size=full" }
 		}
 	>
 		<h2 id="listen-title">
 			<span class="listen-glyph" aria-hidden="true">@uiIcon("Audiobookshelf")</span>
-			Audiobook
+			{ lang.T("Audiobook") }
 		</h2>
 		if b.Audio != nil {
 			<p class="muted listen-meta">
 				if b.Audio.Narrators != "" {
-					{ "Narrated by " + b.Audio.Narrators }
+					{ lang.T("Narrated by %s", b.Audio.Narrators) }
 					if b.Audio.Duration != "" {
 						{ " · " }
 					}
 				}
 				{ b.Audio.Duration }
 				if len(b.Audio.Chapters) > 0 {
-					{ " · " + plural(len(b.Audio.Chapters), "chapter") }
+					{ " · " + lang.Plural(len(b.Audio.Chapters), "chapter") }
 				}
 			</p>
 			if b.Audio.Playable {
@@ -445,16 +439,14 @@ templ bookListen(prefix, csrf string, b BookView) {
 				<script type="module" src={ prefix + "static/book-audio.js" }></script>
 			} else {
 				<p class="muted">
-					This audiobook is attached, but its chapters could not be
-					lined up with the book's text, so it cannot follow your
-					reading position. Check that the chapter titles match this edition.
+					{ lang.T("This audiobook is attached, but its chapters could not be lined up with the book's text, so it cannot follow your reading position. Check that the chapter titles match this edition.") }
 				</p>
 			}
 		} else {
 			<details class="audio-add">
-				<summary>Add .m4b file</summary>
+				<summary>{ lang.T("Add .m4b file") }</summary>
 				<p class="muted">
-					The file is saved in this book’s folder. Listen here or in the reader.
+					{ lang.T("The file is saved in this book’s folder. Listen here or in the reader.") }
 				</p>
 				<form
 					class="upload audiobook-upload"
@@ -463,8 +455,8 @@ templ bookListen(prefix, csrf string, b BookView) {
 					action={ prefix + "books/" + b.ID + "/audiobook?csrf=" + csrf }
 					data-audiobook-upload
 				>
-					<input type="file" aria-label="Audiobook file" name="file" accept=".m4b,audio/mp4,audio/x-m4b" required/>
-					<button class="btn" type="submit">Upload audiobook</button>
+					<input type="file" aria-label={ lang.T("Audiobook file") } name="file" accept=".m4b,audio/mp4,audio/x-m4b" required/>
+					<button class="btn" type="submit">{ lang.T("Upload audiobook") }</button>
 					<progress max="100" value="0" hidden data-upload-progress></progress>
 					<span class="uploadstatus muted" role="status"></span>
 				</form>
@@ -474,13 +466,13 @@ templ bookListen(prefix, csrf string, b BookView) {
 	</section>
 }
 
-templ markBookForm(prefix, csrf, bookID string, finished bool) {
+templ markBookForm(prefix string, lang Lang, csrf, bookID string, finished bool) {
 	<form class="reading-status" method="post" action={ prefix + "books/" + bookID + "/reading-status" }>
 		<input type="hidden" name="csrf" value={ csrf }/>
 		if finished {
-			<button class="linkish" type="submit" name="status" value="unread">Mark unread</button>
+			<button class="linkish" type="submit" name="status" value="unread">{ lang.T("Mark unread") }</button>
 		} else {
-			<button class="linkish" type="submit" name="status" value="read">Mark read</button>
+			<button class="linkish" type="submit" name="status" value="read">{ lang.T("Mark read") }</button>
 		}
 	</form>
 }

@@ -778,8 +778,10 @@ func (s *Server) currentBookProgression(ctx context.Context, u *store.User, book
 func (s *Server) defaultSpotifyQuery(ctx context.Context, u *store.User, book store.CatalogBook) string {
 	query := strings.TrimSpace(book.Title)
 	if rel, err := s.St.CatalogBookRelationsForBooks(ctx, readerID(u), []string{book.ID}); err == nil {
-		_, byline := contributorChips(rel.Contributors[book.ID])
-		if byline != "" {
+		_, names := contributorChips(rel.Contributors[book.ID])
+		// A search query is not prose: it goes to Spotify as-is, so the
+		// separator stays the plain comma whatever the UI language is.
+		if byline := strings.Join(names, ", "); byline != "" {
 			query = strings.TrimSpace(query + " " + byline)
 		}
 	}

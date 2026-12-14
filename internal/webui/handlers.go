@@ -123,7 +123,7 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request, a store.
 	insightsPage(relPrefix(r.URL.Path), uiCtx(r, u), csrfFor(a),
 		sum,
 		daySeries(win, dayMin, now, loc),
-		recentSessions(sessions, titles, loc, labels),
+		recentSessions(langOf(r), sessions, titles, loc, labels),
 		byBook(works)).
 		Render(r.Context(), w)
 }
@@ -202,13 +202,13 @@ func daySeries(win insights.Window, dayMin map[string]float64, now time.Time, lo
 const recentSessionLimit = 10
 
 // recentSessions is the newest sittings in the window, newest first.
-func recentSessions(sessions []store.Session, titles map[string]string, loc *time.Location, labels map[string]string) []SessionRow {
+func recentSessions(l Lang, sessions []store.Session, titles map[string]string, loc *time.Location, labels map[string]string) []SessionRow {
 	rows := make([]SessionRow, 0, recentSessionLimit)
 	for i := len(sessions) - 1; i >= 0 && len(rows) < recentSessionLimit; i-- {
 		ses := sessions[i]
 		active := insights.ActiveSeconds(ses)
 		rows = append(rows, SessionRow{
-			When:          ses.EndedAt.In(loc).Format("Jan 2 15:04"),
+			When:          ses.EndedAt.In(loc).Format(dateFormatTime(l)),
 			WorkID:        ses.WorkID,
 			WorkTitle:     titles[ses.WorkID],
 			DeviceID:      ses.DeviceID,
@@ -282,10 +282,10 @@ func (s *Server) handleWork(w http.ResponseWriter, r *http.Request, a store.Auth
 			http.Error(w, "internal", http.StatusInternalServerError)
 			return
 		}
-		d.Started = first.Format("2 Jan 2006")
+		d.Started = first.Format(dateFormatLong(langOf(r)))
 		if stat.LastReadAt != nil {
 			last := stat.LastReadAt.In(loc)
-			d.LastRead = last.Format("2 Jan 2006")
+			d.LastRead = last.Format(dateFormatLong(langOf(r)))
 			d.ReadingFor = readingSpanDays(first, last)
 		}
 	}
@@ -316,7 +316,7 @@ func (s *Server) handleWork(w http.ResponseWriter, r *http.Request, a store.Auth
 		ses := sessions[i]
 		active := insights.ActiveSeconds(ses)
 		sessionRows = append(sessionRows, SessionRow{
-			When:      ses.StartedAt.In(loc).Format("Jan 2 15:04"),
+			When:      ses.StartedAt.In(loc).Format(dateFormatTime(langOf(r))),
 			WorkID:    workID,
 			WorkTitle: d.Work.Title,
 			DeviceID:  ses.DeviceID,
@@ -329,7 +329,7 @@ func (s *Server) handleWork(w http.ResponseWriter, r *http.Request, a store.Auth
 	var opRows []OpRow
 	for _, o := range ops {
 		row := OpRow{
-			When:     o.ReceivedAt.In(loc).Format("Jan 2 15:04"),
+			When:     o.ReceivedAt.In(loc).Format(dateFormatTime(langOf(r))),
 			DeviceID: o.DeviceID, Origin: string(o.Origin),
 			Progression: o.Progression,
 		}
@@ -349,7 +349,7 @@ func (s *Server) handleWork(w http.ResponseWriter, r *http.Request, a store.Auth
 				Color:   an.Color,
 				Excerpt: an.Excerpt,
 				Body:    an.Body,
-				When:    an.ClientTS.In(loc).Format("Jan 2 15:04"),
+				When:    an.ClientTS.In(loc).Format(dateFormatTime(langOf(r))),
 			}
 			if an.Progression != nil {
 				row.Where = fmt.Sprintf("%d%%", int(*an.Progression*100))

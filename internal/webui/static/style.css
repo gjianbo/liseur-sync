@@ -480,6 +480,10 @@ details.advanced[open] > summary::before { content: "−"; }
 	font-weight: 600;
 }
 .settings-card > form { max-width: 36rem; }
+/* One button per language, the current one inert: a single click to
+   switch, and no script to make a select submit itself. */
+.lang-choice { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .9rem; }
+.lang-choice .btn[aria-current="true"] { opacity: .55; }
 .card > h2 + .muted { font-size: .87rem; margin-top: -.15rem; max-width: 65ch; }
 .card form > label:not(.check), .card form > p:has(input, select, textarea),
 .card fieldset > label:not(.check) {

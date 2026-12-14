@@ -537,14 +537,14 @@ func TestAdminScanFolderAnswersHTMX(t *testing.T) {
 // rekeyed changed something, and a sentence that lists three of the
 // seven counters reports it as nothing.
 func TestScanNoticeNamesEveryCounter(t *testing.T) {
-	if got := scanNotice(store.ReconcileResult{}, "up to date"); got != "Scan complete. up to date" {
+	if got := scanNotice(langEN, store.ReconcileResult{}, "up to date"); got != "Scan complete. up to date" {
 		t.Fatalf("an unchanged pass said %q", got)
 	}
-	got := scanNotice(store.ReconcileResult{Purged: 2}, "up to date")
+	got := scanNotice(langEN, store.ReconcileResult{Purged: 2}, "up to date")
 	if !strings.Contains(got, "2 purged") {
 		t.Fatalf("a purge-only pass said %q", got)
 	}
-	got = scanNotice(store.ReconcileResult{Added: 1, Rekeyed: 4}, "up to date")
+	got = scanNotice(langEN, store.ReconcileResult{Added: 1, Rekeyed: 4}, "up to date")
 	if !strings.Contains(got, "1 added") || !strings.Contains(got, "4 rekeyed") {
 		t.Fatalf("notice %q dropped a counter", got)
 	}
@@ -564,7 +564,7 @@ func TestScanProblemDoesNotPromiseABackgroundScan(t *testing.T) {
 	}
 
 	for _, admin := range []bool{true, false} {
-		got := scanProblem(ctx, errors.New("root unavailable: /srv/books"), admin)
+		got := scanProblem(langEN, ctx, errors.New("root unavailable: /srv/books"), admin)
 		if strings.Contains(got, "background") || strings.Contains(got, "will finish") {
 			t.Errorf("timeout message promises a background scan (admin=%v): %q", admin, got)
 		}

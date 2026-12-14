@@ -151,16 +151,17 @@ func (r LibraryRow) detailURL(prefix string) string {
 	return prefix + "works/" + r.WorkID
 }
 
-// hint says what the cover will do, since it does several different
-// things depending on what exists behind the row.
-func (r LibraryRow) hint() string {
+// hintIn says what the cover will do, in the page's language: a
+// tooltip is read, so it is translated like everything else.
+func (r LibraryRow) hintIn(l Lang) string {
+	title := l.placeholder(r.Title)
 	switch {
 	case r.CanRead && r.BookID != "" && r.Started():
-		return "Continue reading " + orPlaceholder(r.Title)
+		return l.T("Continue reading %s", title)
 	case r.CanRead && r.BookID != "":
-		return "Read " + orPlaceholder(r.Title)
+		return l.T("Read %s", title)
 	default:
-		return orPlaceholder(r.Title)
+		return title
 	}
 }
 
@@ -303,7 +304,7 @@ func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request, a store.A
 	// around it: answering with the whole document would append a second
 	// copy of the shell to the grid.
 	if isHTMXRequest(r) {
-		libraryFragment(relPrefix(r.URL.Path), csrfFor(a), v).Render(r.Context(), w)
+		libraryFragment(relPrefix(r.URL.Path), langOf(r), csrfFor(a), v).Render(r.Context(), w)
 		return
 	}
 	libraryPage(relPrefix(r.URL.Path), uiCtx(r, u), csrfFor(a), v).
@@ -469,8 +470,8 @@ func (s *Server) libraryRows(
 		row := LibraryRow{
 			BookID:  b.ID,
 			Title:   b.Title,
-			Author:  credit(authors[b.ID]),
-			Added:   b.CreatedAt.In(loc).Format("Jan 2, 2006"),
+			Author:  langOf(r).credit(authors[b.ID]),
+			Added:   b.CreatedAt.In(loc).Format(dateFormat(langOf(r))),
 			addedAt: b.CreatedAt,
 			// The row already holds the book, so what it can do is read
 			// off it rather than asked for: one file, one media type,
@@ -487,7 +488,7 @@ func (s *Server) libraryRows(
 				row.Author = ws.Work.Author
 			}
 			if ws.LastActive != nil {
-				row.LastActive = ws.LastActive.In(loc).Format("Jan 2")
+				row.LastActive = ws.LastActive.In(loc).Format(dateFormatShort(langOf(r)))
 				row.lastActiveAt = ws.LastActive.Unix()
 			}
 		}
@@ -516,7 +517,7 @@ func (s *Server) libraryRows(
 	// opened. Repeating them on every page would be the alternative,
 	// and it would be a bug.
 	if v.Filter == filterAll && r.URL.Query().Get("cursor") == "" {
-		orphans := orphanRows(works, links, readings, loc)
+		orphans := orphanRows(langOf(r), works, links, readings, loc)
 		rows = append(orphans, rows...)
 		if v.groupedGrid() {
 			entries = append(rowEntries(orphans), entries...)
@@ -539,7 +540,7 @@ func (s *Server) readingRows(
 ) []LibraryRow {
 	rows := make([]LibraryRow, 0, len(works))
 	for _, ws := range works {
-		row := workRowOf(ws, links.active[ws.Work.ID], readings, loc)
+		row := workRowOf(langOf(r), ws, links.active[ws.Work.ID], readings, loc)
 		row.Bookless = !links.mapped[ws.Work.ID]
 		if !catalogFilter(v.Filter) && !keepRow(row, v.Filter) {
 			continue
@@ -573,7 +574,7 @@ func (s *Server) readingRows(
 // text tiles, because there is no cover to show and inventing one would
 // be pretending the file is here.
 func orphanRows(
-	works []store.WorkSummary, links bookLinks, readings map[string]store.WorkReading,
+	l Lang, works []store.WorkSummary, links bookLinks, readings map[string]store.WorkReading,
 	loc *time.Location,
 ) []LibraryRow {
 	rows := make([]LibraryRow, 0)
@@ -581,7 +582,7 @@ func orphanRows(
 		if links.active[ws.Work.ID] != "" {
 			continue
 		}
-		row := workRowOf(ws, "", readings, loc)
+		row := workRowOf(l, ws, "", readings, loc)
 		row.Bookless = !links.mapped[ws.Work.ID]
 		rows = append(rows, row)
 	}
@@ -592,7 +593,7 @@ func orphanRows(
 }
 
 func workRowOf(
-	ws store.WorkSummary, bookID string, readings map[string]store.WorkReading, loc *time.Location,
+	l Lang, ws store.WorkSummary, bookID string, readings map[string]store.WorkReading, loc *time.Location,
 ) LibraryRow {
 	row := LibraryRow{
 		BookID:      bookID,
@@ -604,7 +605,7 @@ func workRowOf(
 		Status:      resolveReading(readings, ws.Work.ID),
 	}
 	if ws.LastActive != nil {
-		row.LastActive = ws.LastActive.In(loc).Format("Jan 2")
+		row.LastActive = ws.LastActive.In(loc).Format(dateFormatShort(l))
 		row.lastActiveAt = ws.LastActive.Unix()
 	}
 	return row
@@ -682,7 +683,7 @@ func (s *Server) libraryHero(
 		if bookID == "" || ws.LastActive == nil {
 			continue
 		}
-		row := workRowOf(ws, bookID, readings, loc)
+		row := workRowOf(langOf(r), ws, bookID, readings, loc)
 		if !row.Started() {
 			continue
 		}

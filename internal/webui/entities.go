@@ -63,8 +63,13 @@ func (s *Server) handleEntities(
 	}
 	labels := entityKindLabels[kind]
 	v := EntitiesView{
-		Kind:     r.PathValue("kind"),
-		Heading:  labels.Many,
+		Kind: r.PathValue("kind"),
+		// The heading of the list page is a label this package owns, so
+		// it is translated here. The heading of one entity's books is a
+		// series name, a contributor or a tag — somebody's own words,
+		// which a catalog lookup would rewrite if it happened to match
+		// an English key.
+		Heading:  langOf(r).T(labels.Many),
 		Singular: labels.One,
 		Notice:   r.URL.Query().Get("notice"),
 		Problem:  r.URL.Query().Get("problem"),
@@ -141,8 +146,8 @@ func (s *Server) handleEntityBooks(
 	for _, b := range books {
 		v.Books = append(v.Books, BookRow{
 			ID: b.ID, Title: b.Title,
-			Author:  credit(authors[b.ID]),
-			Added:   b.CreatedAt.In(loc).Format("Jan 2, 2006"),
+			Author:  langOf(r).credit(authors[b.ID]),
+			Added:   b.CreatedAt.In(loc).Format(dateFormat(langOf(r))),
 			CanGet:  b.Status == store.BookActive,
 			CanRead: bookReadable(b),
 		})

@@ -190,7 +190,7 @@ func (s *Server) handleSeriesShelf(
 	for _, b := range books {
 		vol := SeriesVolume{
 			BookID: b.ID, Title: b.Title,
-			Author:  credit(authors[b.ID]),
+			Author:  langOf(r).credit(authors[b.ID]),
 			CanGet:  b.Status == store.BookActive,
 			CanRead: bookReadable(b),
 		}
@@ -661,7 +661,7 @@ func (s *Server) handleSeriesAssignForm(
 		return
 	}
 	fragmentHTML(w)
-	seriesAssignForm(bookPagePrefix(v.BookID), csrfFor(a), v).Render(r.Context(), w)
+	seriesAssignForm(bookPagePrefix(v.BookID), langOf(r), csrfFor(a), v).Render(r.Context(), w)
 }
 
 // bookPageWithDialog draws the whole book page with the series dialog
@@ -823,7 +823,7 @@ func (s *Server) renderAssign(
 		return
 	}
 	fragmentHTML(w)
-	seriesAssignForm(bookPagePrefix(bookID), csrfFor(a), v).Render(r.Context(), w)
+	seriesAssignForm(bookPagePrefix(bookID), langOf(r), csrfFor(a), v).Render(r.Context(), w)
 }
 
 // assignProblem re-renders the dialog carrying its complaint, rather
@@ -845,7 +845,7 @@ func (s *Server) assignProblem(
 	}
 	fragmentHTML(w)
 	w.WriteHeader(http.StatusBadRequest)
-	seriesAssignForm(bookPagePrefix(bookID), csrfFor(a), v).Render(r.Context(), w)
+	seriesAssignForm(bookPagePrefix(bookID), langOf(r), csrfFor(a), v).Render(r.Context(), w)
 }
 
 // handleSeriesSuggest is the typeahead behind the name field. It offers
@@ -886,17 +886,17 @@ func (s *Server) handleSeriesSuggest(
 	seriesSuggestions(out).Render(r.Context(), w)
 }
 
-// gapsSentence names the missing volumes in English, because a list of
-// bare numbers under a shelf reads as a caption and not as a warning.
-func gapsSentence(gaps []string) string {
+// gapsSentence names the missing volumes, because a list of bare
+// numbers under a shelf reads as a caption and not as a warning.
+func gapsSentence(l Lang, gaps []string) string {
 	if len(gaps) == 1 {
-		return "Book " + gaps[0] + " is not in the library."
+		return l.T("Book %s is not in the library.", gaps[0])
 	}
-	return "Books " + joinWithAnd(gaps) + " are not in the library."
+	return l.T("Books %s are not in the library.", l.list(gaps))
 }
 
 // folderSeriesSentence says what a reset would restore.
-func folderSeriesSentence(rows []SeriesAssignRow) string {
+func folderSeriesSentence(l Lang, rows []SeriesAssignRow) string {
 	out := make([]string, 0, len(rows))
 	for _, r := range rows {
 		if r.Position != "" {
@@ -905,30 +905,30 @@ func folderSeriesSentence(rows []SeriesAssignRow) string {
 		}
 		out = append(out, r.Name)
 	}
-	return joinWithAnd(out)
+	return l.list(out)
 }
 
 // seriesFolderNote is what the folder says about a book. It is worth
 // saying only where a claim is in force over it, otherwise it repeats
 // what the reader is already looking at.
-func seriesFolderNote(folder []SeriesAssignRow) string {
+func seriesFolderNote(l Lang, folder []SeriesAssignRow) string {
 	if len(folder) == 0 {
-		return "The folder puts this book in no series."
+		return l.T("The folder puts this book in no series.")
 	}
-	return "The folder says: " + folderSeriesSentence(folder) + "."
+	return l.T("The folder says: %s.", folderSeriesSentence(l, folder))
 }
 
 // seriesSourceSentence names the layer a book's series came from
 // (ADR-0018). The book page and the dialog say it the same way, so a
 // reader who opens the editor is not told something new.
-func seriesSourceSentence(source string) string {
+func seriesSourceSentence(l Lang, source string) string {
 	switch source {
 	case string(store.SeriesSourceFolder):
-		return "This is what the folder says."
+		return l.T("This is what the folder says.")
 	case string(store.SeriesSourceShared):
-		return "An administrator arranged this. It is what everybody sees."
+		return l.T("An administrator arranged this. It is what everybody sees.")
 	case string(store.SeriesSourcePersonal):
-		return "You arranged this. Only you see it."
+		return l.T("You arranged this. Only you see it.")
 	}
 	return ""
 }
@@ -947,19 +947,16 @@ func joinWithAnd(items []string) string {
 
 // folderBooksLabel names a folder and how much of the shelf came from
 // it, so a split says what would move before it moves.
-func folderBooksLabel(f SeriesFolderRow) string {
-	if f.Books == 1 {
-		return f.Name + " (1 book)"
-	}
-	return f.Name + " (" + strconv.Itoa(f.Books) + " books)"
+func folderBooksLabel(l Lang, f SeriesFolderRow) string {
+	return l.T("%s (%s)", f.Name, l.Plural(f.Books, "book"))
 }
 
 // bindingLabel says what a binding covers. A merge binds everywhere and
 // a split binds in one folder, and which it is decides what undoing it
 // would do.
-func bindingLabel(b SeriesBindingRow) string {
+func bindingLabel(l Lang, b SeriesBindingRow) string {
 	if b.Folder == "" {
-		return b.Name + " — everywhere"
+		return l.T("%s — everywhere", b.Name)
 	}
-	return b.Name + " — in " + b.Folder
+	return l.T("%s — in %s", b.Name, b.Folder)
 }

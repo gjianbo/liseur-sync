@@ -69,6 +69,9 @@ type userCtx struct {
 	Section        string
 	Back           string
 	Offline        bool
+	// Lang is the language every string on this page is drawn in: the
+	// one the reader picked, or the one their browser asked for.
+	Lang Lang
 	// IsAdmin decides whether the rail offers the Admin entry at all.
 	// Hiding it is presentation only: requireAdmin is what enforces it.
 	IsAdmin bool
@@ -87,6 +90,7 @@ func uiCtx(r *http.Request, u *store.User) userCtx {
 		Section:        sectionOf(r.URL.Path),
 		Back:           backTo(r.URL),
 		Offline:        offlineEnabled(r),
+		Lang:           langOf(r),
 		IsAdmin:        isAdmin(r),
 	}
 }

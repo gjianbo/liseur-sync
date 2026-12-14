@@ -8,33 +8,33 @@ package webui
 // silently renumbers around a missing volume is a shelf that lies.
 
 templ seriesShelfPage(prefix string, u userCtx, csrf string, v SeriesShelfView) {
-	@layout(orPlaceholder(v.Name), prefix, u, csrf, seriesShelfBody(prefix, csrf, v))
+	@layout(u.Lang.placeholder(v.Name), prefix, u, csrf, seriesShelfBody(prefix, u.Lang, csrf, v))
 }
 
-templ seriesShelfBody(prefix, csrf string, v SeriesShelfView) {
+templ seriesShelfBody(prefix string, lang Lang, csrf string, v SeriesShelfView) {
 	<div class="toolbar">
-		<h1>{ orPlaceholder(v.Name) }</h1>
+		<h1>{ lang.placeholder(v.Name) }</h1>
 		<span class="spacer"></span>
 		if v.Source == "personal" {
-			<span class="chip" title="You arranged this series.">Yours</span>
+			<span class="chip" title={ lang.T("You arranged this series.") }>{ lang.T("Yours") }</span>
 		} else if v.Source == "shared" {
-			<span class="chip" title="An administrator arranged this series.">Curated</span>
+			<span class="chip" title={ lang.T("An administrator arranged this series.") }>{ lang.T("Curated") }</span>
 		}
 	</div>
 	if v.Problem != "" {
-		<p class="error" role="alert">{ v.Problem }</p>
+		<p class="error" role="alert">{ lang.Error(v.Problem) }</p>
 	}
 	if v.Notice != "" {
-		<p class="notice" role="status">{ v.Notice }</p>
+		<p class="notice" role="status">{ lang.Error(v.Notice) }</p>
 	}
-	@seriesRenameForm(prefix, csrf, v)
+	@seriesRenameForm(prefix, lang, csrf, v)
 	if v.CanShare {
-		@seriesReshapeCard(prefix, csrf, v)
+		@seriesReshapeCard(prefix, lang, csrf, v)
 	}
 	if v.NextUp != nil {
 		<section class="hero">
 			<div class="art">
-				<a href={ prefix + "books/" + v.NextUp.BookID } aria-label={ orPlaceholder(v.NextUp.Title) }>
+				<a href={ prefix + "books/" + v.NextUp.BookID } aria-label={ lang.placeholder(v.NextUp.Title) }>
 					<img
 						src={ prefix + "books/" + v.NextUp.BookID + "/cover?size=full" }
 						alt=""
@@ -45,32 +45,32 @@ templ seriesShelfBody(prefix, csrf string, v SeriesShelfView) {
 			</div>
 			<div class="herotext">
 				if v.NextUp.Started() {
-					<span class="eyebrow">Continue the series</span>
+					<span class="eyebrow">{ lang.T("Continue the series") }</span>
 				} else {
-					<span class="eyebrow">Next up</span>
+					<span class="eyebrow">{ lang.T("Next up") }</span>
 				}
 				<a class="title" href={ prefix + "books/" + v.NextUp.BookID }>
-					{ orPlaceholder(v.NextUp.Title) }
+					{ lang.placeholder(v.NextUp.Title) }
 				</a>
 				if v.NextUp.Position != "" {
-					<span class="by">{ "Book " + v.NextUp.Position }</span>
+					<span class="by">{ lang.T("Book %s", v.NextUp.Position) }</span>
 				}
 				if v.NextUp.Progression != nil {
-					@progressBar("bar", *v.NextUp.Progression)
+					@progressBar(lang, "bar", *v.NextUp.Progression)
 					<span class="muted">{ pct(*v.NextUp.Progression) }</span>
 				}
 				<p class="rowlinks">
 					if v.NextUp.CanRead {
 						<a class="btn primary" href={ prefix + "books/" + v.NextUp.BookID + "/read" }>
 							if v.NextUp.Started() {
-								Resume
+								{ lang.T("Resume") }
 							} else {
-								Start reading
+								{ lang.T("Start reading") }
 							}
 						</a>
 					}
 					if v.NextUp.CanGet {
-						<a class="btn" href={ prefix + "books/" + v.NextUp.BookID + "/download" }>Download</a>
+						<a class="btn" href={ prefix + "books/" + v.NextUp.BookID + "/download" }>{ lang.T("Download") }</a>
 					}
 				</p>
 			</div>
@@ -78,44 +78,44 @@ templ seriesShelfBody(prefix, csrf string, v SeriesShelfView) {
 	}
 	if len(v.Gaps) > 0 {
 		<p class="notice" role="status">
-			{ gapsSentence(v.Gaps) }
+			{ gapsSentence(lang, v.Gaps) }
 		</p>
 	}
 	<section class="card">
-		<h2>Reading order</h2>
+		<h2>{ lang.T("Reading order") }</h2>
 		if len(v.Volumes) == 0 {
-			@emptyState("Nothing on this shelf",
-				"No book in this folder claims this series any more.", "", "")
+			@emptyState(lang.T("Nothing on this shelf"),
+				lang.T("No book in this folder claims this series any more."), "", "")
 		} else {
 			<ol class="serieslist">
 				for _, vol := range v.Volumes {
-					@seriesVolumeRow(prefix, csrf, vol)
+					@seriesVolumeRow(prefix, lang, csrf, vol)
 				}
 			</ol>
 		}
 		if v.NextURL != "" {
 			<div class="more">
-				<a rel="next" href={ prefix + v.NextURL }>Next page</a>
+				<a rel="next" href={ prefix + v.NextURL }>{ lang.T("Next page") }</a>
 			</div>
 		}
 	</section>
 	<p>
-		<a href={ prefix + "entities/series" }>All series</a>
+		<a href={ prefix + "entities/series" }>{ lang.T("All series") }</a>
 		{ " · " }
-		<a href={ prefix + "library" }>Back to the library</a>
+		<a href={ prefix + "library" }>{ lang.T("Back to the library") }</a>
 	</p>
 }
 
-templ seriesRenameForm(prefix, csrf string, v SeriesShelfView) {
+templ seriesRenameForm(prefix string, lang Lang, csrf string, v SeriesShelfView) {
 	<details class="card">
-		<summary>Rename this shelf</summary>
+		<summary>{ lang.T("Rename this shelf") }</summary>
 		<p class="muted">
 			if v.NameSource == "personal" {
-				{ "You renamed this shelf. The library calls it " + v.ScannedName + "." }
+				{ lang.T("You renamed this shelf. The library calls it %s.", v.ScannedName) }
 			} else if v.NameSource == "shared" {
-				{ "An administrator renamed this shelf. The library calls it " + v.ScannedName + "." }
+				{ lang.T("An administrator renamed this shelf. The library calls it %s.", v.ScannedName) }
 			} else {
-				This is the name the folder gave the series.
+				{ lang.T("This is the name the folder gave the series.") }
 			}
 		</p>
 		<form
@@ -124,7 +124,7 @@ templ seriesRenameForm(prefix, csrf string, v SeriesShelfView) {
 		>
 			<input type="hidden" name="csrf" value={ csrf }/>
 			<label>
-				Name
+				{ lang.T("Name") }
 				<input type="text" name="name" value={ v.Name } maxlength="512" required/>
 			</label>
 			if v.CanShare {
@@ -135,21 +135,20 @@ templ seriesRenameForm(prefix, csrf string, v SeriesShelfView) {
 						value="shared"
 						checked?={ v.NameSource == "shared" }
 					/>
-					Everybody sees this
+					{ lang.T("Everybody sees this") }
 				</label>
 			}
 			<div class="cta">
-				<button class="btn primary" type="submit">Rename</button>
+				<button class="btn primary" type="submit">{ lang.T("Rename") }</button>
 				if v.CanRevert() {
 					<button class="btn" type="submit" name="reset" value="1">
-						{ "Back to " + v.ScannedName }
+						{ lang.T("Back to %s", v.ScannedName) }
 					</button>
 				}
 			</div>
 		</form>
 		<p class="muted">
-			Only the name changes. The books stay where they are, and a scan
-			that still sees the old name finds this same shelf.
+			{ lang.T("Only the name changes. The books stay where they are, and a scan that still sees the old name finds this same shelf.") }
 		</p>
 	</details>
 }
@@ -158,37 +157,37 @@ templ seriesRenameForm(prefix, csrf string, v SeriesShelfView) {
 // merging it into another, splitting a folder off it, and undoing
 // either. It is shown to an admin only, because there is no personal
 // version of a decision about what a shelf is.
-templ seriesReshapeCard(prefix, csrf string, v SeriesShelfView) {
+templ seriesReshapeCard(prefix string, lang Lang, csrf string, v SeriesShelfView) {
 	<details class="card" open?={ v.MergeTargetID != "" }>
-		<summary>Merge or split this shelf</summary>
+		<summary>{ lang.T("Merge or split this shelf") }</summary>
 		if v.MergeTargetID != "" {
 			<p class="notice" role="status">
-				{ "\"" + v.MergeTargetName + "\" already has that name. Merge this shelf into it?" }
+				{ lang.T("\"%s\" already has that name. Merge this shelf into it?", v.MergeTargetName) }
 			</p>
 			<form
 				method="post"
 				action={ prefix + "entities/series/" + v.SeriesID + "/merge" }
-				hx-confirm={ "Merge this shelf into \"" + v.MergeTargetName + "\"? The books move with their numbers kept, and this shelf's name keeps leading there. Nobody's reading position changes." }
+				hx-confirm={ lang.T("Merge this shelf into \"%s\"? The books move with their numbers kept, and this shelf's name keeps leading there. Nobody's reading position changes.", v.MergeTargetName) }
 			>
 				<input type="hidden" name="csrf" value={ csrf }/>
 				<input type="hidden" name="into" value={ v.MergeTargetID }/>
 				<button class="btn primary" type="submit">
-					{ "Merge into " + v.MergeTargetName }
+					{ lang.T("Merge into %s", v.MergeTargetName) }
 				</button>
 			</form>
 		}
 		<form
 			method="post"
 			action={ prefix + "entities/series/" + v.SeriesID + "/merge" }
-			hx-confirm="Merge this shelf? The books move to the other shelf with their numbers kept, and this shelf's name keeps leading there. Nobody's reading position changes."
+			hx-confirm={ lang.T("Merge this shelf? The books move to the other shelf with their numbers kept, and this shelf's name keeps leading there. Nobody's reading position changes.") }
 		>
 			<input type="hidden" name="csrf" value={ csrf }/>
 			<label>
-				Merge this shelf into
+				{ lang.T("Merge this shelf into") }
 				<input
 					type="text"
 					name="into_name"
-					placeholder="Another shelf"
+					placeholder={ lang.T("Another shelf") }
 					list="series-names"
 					autocomplete="off"
 					required
@@ -201,72 +200,67 @@ templ seriesReshapeCard(prefix, csrf string, v SeriesShelfView) {
 			</label>
 			<datalist id="series-names"></datalist>
 			<div class="cta">
-				<button class="btn" type="submit">Merge</button>
+				<button class="btn" type="submit">{ lang.T("Merge") }</button>
 			</div>
 		</form>
 		<p class="muted">
-			The books move to the other shelf, keeping the numbers they
-			have, and this shelf's name goes on leading there — so a scan
-			does not undo it. Nobody's reading position changes.
+			{ lang.T("The books move to the other shelf, keeping the numbers they have, and this shelf's name goes on leading there — so a scan does not undo it. Nobody's reading position changes.") }
 		</p>
 		if v.CanSplit() {
 			<form
 				method="post"
 				action={ prefix + "entities/series/" + v.SeriesID + "/split" }
-				hx-confirm="Split this folder's books onto a shelf of their own? Only this folder's claim changes; the shared shelf keeps every other folder."
+				hx-confirm={ lang.T("Split this folder's books onto a shelf of their own? Only this folder's claim changes; the shared shelf keeps every other folder.") }
 			>
 				<input type="hidden" name="csrf" value={ csrf }/>
 				<label>
-					Give one folder a shelf of its own
+					{ lang.T("Give one folder a shelf of its own") }
 					<select name="folder_id">
 						for _, f := range v.SplitFolders {
-							<option value={ f.ID }>{ folderBooksLabel(f) }</option>
+							<option value={ f.ID }>{ folderBooksLabel(lang, f) }</option>
 						}
 					</select>
 				</label>
 				<label>
-					Call it
+					{ lang.T("Call it") }
 					<input type="text" name="name" maxlength="512" required/>
 				</label>
 				<div class="cta">
-					<button class="btn" type="submit">Split</button>
+					<button class="btn" type="submit">{ lang.T("Split") }</button>
 				</div>
 			</form>
 			<p class="muted">
-				Two folders that name a series the same way share one shelf.
-				Splitting one off holds only in that folder.
+				{ lang.T("Two folders that name a series the same way share one shelf. Splitting one off holds only in that folder.") }
 			</p>
 		}
 		if len(v.Bindings) > 0 {
-			<h3>Names that lead here</h3>
+			<h3>{ lang.T("Names that lead here") }</h3>
 			<ul class="bindings">
 				for _, b := range v.Bindings {
 					<li>
-						<span>{ bindingLabel(b) }</span>
+						<span>{ bindingLabel(lang, b) }</span>
 						<form
 							method="post"
 							action={ prefix + "entities/series/" + v.SeriesID + "/unbind" }
-							hx-confirm="Undo this redirect? A scan that still sees the name puts the old shelf back."
+							hx-confirm={ lang.T("Undo this redirect? A scan that still sees the name puts the old shelf back.") }
 						>
 							<input type="hidden" name="csrf" value={ csrf }/>
 							<input type="hidden" name="binding" value={ b.ID }/>
-							<button class="btn" type="submit">Undo</button>
+							<button class="btn" type="submit">{ lang.T("Undo") }</button>
 						</form>
 					</li>
 				}
 			</ul>
 			<p class="muted">
-				Undoing one moves no book. The next scan of a folder that
-				still uses the name puts that shelf back as the folder has
-				it.
+				{ lang.T("Undoing one moves no book. The next scan of a folder that still uses the name puts that shelf back as the folder has it.") }
 			</p>
 		}
 	</details>
 }
 
-templ seriesVolumeRow(prefix, csrf string, vol SeriesVolume) {
+templ seriesVolumeRow(prefix string, lang Lang, csrf string, vol SeriesVolume) {
 	<li class="seriesvol">
-		<a class="art" href={ prefix + "books/" + vol.BookID } aria-label={ orPlaceholder(vol.Title) }>
+		<a class="art" href={ prefix + "books/" + vol.BookID } aria-label={ lang.placeholder(vol.Title) }>
 			<img
 				src={ prefix + "books/" + vol.BookID + "/cover?size=thumbnail" }
 				alt=""
@@ -284,16 +278,16 @@ templ seriesVolumeRow(prefix, csrf string, vol SeriesVolume) {
 				}
 			</span>
 			<a class="title" href={ prefix + "books/" + vol.BookID }>
-				{ orPlaceholder(vol.Title) }
+				{ lang.placeholder(vol.Title) }
 			</a>
 			if vol.Author != "" {
 				<span class="by">{ vol.Author }</span>
 			}
 			if vol.Progression != nil {
-				@progressBar("bar", *vol.Progression)
+				@progressBar(lang, "bar", *vol.Progression)
 				<span class="muted">
 					if vol.Finished() {
-						{ "Finished" }
+						{ lang.T("Finished") }
 					} else {
 						{ pct(*vol.Progression) }
 					}
@@ -302,9 +296,9 @@ templ seriesVolumeRow(prefix, csrf string, vol SeriesVolume) {
 		</div>
 		<div class="volactions">
 			if vol.CanRead {
-				<a class="btn" href={ prefix + "books/" + vol.BookID + "/read" }>Read</a>
+				<a class="btn" href={ prefix + "books/" + vol.BookID + "/read" }>{ lang.T("Read") }</a>
 			}
-			@markBookForm(prefix, csrf, vol.BookID, vol.Finished())
+			@markBookForm(prefix, lang, csrf, vol.BookID, vol.Finished())
 		</div>
 	</li>
 }
@@ -317,13 +311,13 @@ templ seriesVolumeRow(prefix, csrf string, vol SeriesVolume) {
 // leaves the reader on the book page with the dialog showing what was
 // saved. Everything in it works without scripting too: the form posts
 // normally and the server answers with the same fragment.
-templ seriesAssignForm(prefix, csrf string, v SeriesAssignView) {
+templ seriesAssignForm(prefix string, lang Lang, csrf string, v SeriesAssignView) {
 	<div id="series-assign" class="book-organization-section">
-		<h2>Series</h2>
+		<h2>{ lang.T("Series") }</h2>
 		if v.Problem != "" {
-			<p class="error" role="alert">{ v.Problem }</p>
+			<p class="error" role="alert">{ lang.Error(v.Problem) }</p>
 		}
-		<p class="muted">{ seriesSourceSentence(v.Source) }</p>
+		<p class="muted">{ seriesSourceSentence(lang, v.Source) }</p>
 		<form
 			id="series-assign-form"
 			method="post"
@@ -335,40 +329,39 @@ templ seriesAssignForm(prefix, csrf string, v SeriesAssignView) {
 			<input type="hidden" name="csrf" value={ csrf }/>
 			<datalist id="series-names"></datalist>
 			<div class="assignhead" aria-hidden="true">
-				<span>Series</span>
-				<span>Book no.</span>
+				<span>{ lang.T("Series") }</span>
+				<span>{ lang.T("Book no.") }</span>
 			</div>
 			<div class="assignrows">
 				for _, row := range v.Current {
-					@seriesAssignRowFields(prefix, row)
+					@seriesAssignRowFields(prefix, lang, row)
 				}
 				// Always one blank row, so adding a series takes no
 				// clicking about first.
-				@seriesAssignRowFields(prefix, SeriesAssignRow{})
+				@seriesAssignRowFields(prefix, lang, SeriesAssignRow{})
 			</div>
 			<p class="muted">
-				Clear a name to take the book out of that series. Clear them
-				all to say it is in none.
+				{ lang.T("Clear a name to take the book out of that series. Clear them all to say it is in none.") }
 			</p>
 			if v.CanShare {
 				<label class="check">
 					<input type="checkbox" name="scope" value="shared" checked?={ v.Shared }/>
-					Everybody sees this
+					{ lang.T("Everybody sees this") }
 				</label>
 			}
 			if v.CanReset {
-				<p class="muted">{ seriesFolderNote(v.Folder) }</p>
+				<p class="muted">{ seriesFolderNote(lang, v.Folder) }</p>
 			}
 			<div class="assignactions">
-				<button class="btn primary" type="submit">Save</button>
+				<button class="btn primary" type="submit">{ lang.T("Save") }</button>
 				if v.CanReset {
 					// The undo button sits here so it reads as the other
 					// half of one decision, and names the form below it.
 					<button class="btn" type="submit" form="series-reset-form">
 						if v.Shared {
-							Undo the shared arrangement
+							{ lang.T("Undo the shared arrangement") }
 						} else {
-							Back to what the folder says
+							{ lang.T("Back to what the folder says") }
 						}
 					</button>
 				}
@@ -396,14 +389,14 @@ templ seriesAssignForm(prefix, csrf string, v SeriesAssignView) {
 // it. The placeholders are a reminder, not the label — they vanish as
 // soon as there is anything to read, so the fields carry a name of their
 // own for anybody not looking at the column headings.
-templ seriesAssignRowFields(prefix string, row SeriesAssignRow) {
+templ seriesAssignRowFields(prefix string, lang Lang, row SeriesAssignRow) {
 	<p class="assignrow">
 		<input
 			type="text"
 			name="name"
 			value={ row.Name }
-			placeholder="Series"
-			aria-label="Series name"
+			placeholder={ lang.T("Series") }
+			aria-label={ lang.T("Series name") }
 			list="series-names"
 			autocomplete="off"
 			hx-get={ prefix + "entities/series/suggest" }
@@ -417,7 +410,7 @@ templ seriesAssignRowFields(prefix string, row SeriesAssignRow) {
 			name="position"
 			value={ row.Position }
 			placeholder="#"
-			aria-label="Number in the series"
+			aria-label={ lang.T("Number in the series") }
 			inputmode="decimal"
 			size="4"
 		/>

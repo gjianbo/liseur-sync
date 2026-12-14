@@ -137,7 +137,7 @@ func (s *Server) bookView(r *http.Request, u *store.User, bookID string) (BookVi
 		ID: book.ID, Title: book.Title, Subtitle: book.Subtitle,
 		Description: book.Description, Publisher: book.Publisher,
 		Published: book.PublishedDate, FolderID: book.FolderID,
-		Added:    book.CreatedAt.In(userLoc(u)).Format("Jan 2, 2006"),
+		Added:    book.CreatedAt.In(userLoc(u)).Format(dateFormat(langOf(r))),
 		Filename: book.OriginalFilename,
 		// A book whose file the last pass could not find stays in the
 		// catalog and stops being downloadable: the row is a record of
@@ -184,7 +184,9 @@ func (s *Server) bookView(r *http.Request, u *store.User, bookID string) (BookVi
 	if rel, err := s.St.CatalogBookRelationsForBooks(
 		r.Context(), readerID(u), []string{book.ID},
 	); err == nil {
-		v.Authors, v.Byline = contributorChips(rel.Contributors[book.ID])
+		var authors []string
+		v.Authors, authors = contributorChips(rel.Contributors[book.ID])
+		v.Byline = langOf(r).byline(authors)
 		for _, ser := range rel.Series[book.ID] {
 			v.Series = append(v.Series, ChipLink{
 				Name: ser.Name,
@@ -209,17 +211,19 @@ func (s *Server) bookView(r *http.Request, u *store.User, bookID string) (BookVi
 			})
 		}
 		if layers.Source != store.SeriesSourceFolder {
-			v.SeriesFolderNote = seriesFolderNote(assignRows(layers.Folder))
+			v.SeriesFolderNote = seriesFolderNote(langOf(r), assignRows(layers.Folder))
 		}
 	}
 	return v, true
 }
 
-// contributorChips returns the links and the byline. The byline names
-// authors only when the file said who they are, and falls back to every
+// contributorChips returns the links and the names behind the byline.
+// The caller joins them, because a byline on a page is written in the
+// page's language and a Spotify search is not. The byline names authors
+// only when the file said who they are, and falls back to every
 // contributor when it did not: a book credited solely to a translator
 // should still say so rather than say nothing.
-func contributorChips(rows []store.BookContributor) ([]ChipLink, string) {
+func contributorChips(rows []store.BookContributor) ([]ChipLink, []string) {
 	chips := make([]ChipLink, 0, len(rows))
 	var authors []string
 	var everyone []string
@@ -251,7 +255,7 @@ func contributorChips(rows []store.BookContributor) ([]ChipLink, string) {
 	if len(authors) == 0 {
 		authors = everyone
 	}
-	return chips, strings.Join(authors, ", ")
+	return chips, authors
 }
 
 // handleBookDownload hands off to the API's download, which owns the

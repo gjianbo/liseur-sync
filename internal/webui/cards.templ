@@ -12,10 +12,10 @@ package webui
 //
 // There is no action here that changes anything: a folder's books are
 // somebody else's files, and this server only reads them (ADR-0017).
-templ bookCard(prefix string, b BookRow) {
+templ bookCard(prefix string, lang Lang, b BookRow) {
 	<article class="bookcard">
 		<div class="art">
-			<a href={ prefix + "books/" + b.ID } title={ orPlaceholder(b.Title) } aria-label={ orPlaceholder(b.Title) }>
+			<a href={ prefix + "books/" + b.ID } title={ lang.placeholder(b.Title) } aria-label={ lang.placeholder(b.Title) }>
 				<img
 					src={ prefix + "books/" + b.ID + "/cover?size=thumbnail" }
 					alt=""
@@ -27,14 +27,14 @@ templ bookCard(prefix string, b BookRow) {
 			</a>
 			<div class="actions">
 				if b.CanRead {
-					<a class="btn" href={ prefix + "books/" + b.ID + "/read" }>Read</a>
+					<a class="btn" href={ prefix + "books/" + b.ID + "/read" }>{ lang.T("Read") }</a>
 				}
 				if b.CanGet {
-					<a class="btn" href={ prefix + "books/" + b.ID + "/download" }>Get</a>
+					<a class="btn" href={ prefix + "books/" + b.ID + "/download" }>{ lang.T("Get") }</a>
 				}
 			</div>
 		</div>
-		<a class="title" href={ prefix + "books/" + b.ID }>{ orPlaceholder(b.Title) }</a>
+		<a class="title" href={ prefix + "books/" + b.ID }>{ lang.placeholder(b.Title) }</a>
 		if b.Author != "" {
 			<span class="by">{ b.Author }</span>
 		} else {
@@ -49,11 +49,11 @@ templ bookCard(prefix string, b BookRow) {
 // under the picture. When the work has no catalog book (progress synced
 // from a device holding a file this server never saw) the cover falls
 // back to a text tile and every link goes to the work's own page.
-templ workCard(prefix string, w WorkRow) {
+templ workCard(prefix string, lang Lang, w WorkRow) {
 	<article class="bookcard">
 		if w.BookID != "" {
 			<div class="art">
-				<a href={ w.readURL(prefix) } title={ workCardHint(w) } aria-label={ orPlaceholder(w.Title) }>
+				<a href={ w.readURL(prefix) } title={ workCardHint(lang, w) } aria-label={ lang.placeholder(w.Title) }>
 					<img
 						src={ prefix + "books/" + w.BookID + "/cover?size=thumbnail" }
 						alt=""
@@ -65,16 +65,16 @@ templ workCard(prefix string, w WorkRow) {
 				</a>
 				if w.CanRead {
 					<div class="actions">
-						<a class="btn" href={ prefix + "books/" + w.BookID + "/read" }>Read</a>
+						<a class="btn" href={ prefix + "books/" + w.BookID + "/read" }>{ lang.T("Read") }</a>
 					</div>
 				}
 				if w.Progression != nil {
-					@progressBar("prog", *w.Progression)
+					@progressBar(lang, "prog", *w.Progression)
 				}
 			</div>
 		} else {
 			<a class="art art-text" href={ prefix + "works/" + w.ID }>
-				<span class="name">{ orPlaceholder(w.Title) }</span>
+				<span class="name">{ lang.placeholder(w.Title) }</span>
 				if w.Author != "" {
 					<span class="count">{ w.Author }</span>
 				}
@@ -84,22 +84,22 @@ templ workCard(prefix string, w WorkRow) {
 			</a>
 		}
 		<nav class="sublinks">
-			<a href={ prefix + "works/" + w.ID }>Stats</a>
-			<a href={ prefix + "works/" + w.ID + "#sessions" }>Sessions</a>
+			<a href={ prefix + "works/" + w.ID }>{ lang.T("Stats") }</a>
+			<a href={ prefix + "works/" + w.ID + "#sessions" }>{ lang.T("Sessions") }</a>
 			if w.BookID != "" {
-				<a href={ prefix + "books/" + w.BookID }>Book</a>
+				<a href={ prefix + "books/" + w.BookID }>{ lang.T("Book") }</a>
 			}
 		</nav>
-		<a class="title" href={ w.readURL(prefix) }>{ orPlaceholder(w.Title) }</a>
+		<a class="title" href={ w.readURL(prefix) }>{ lang.placeholder(w.Title) }</a>
 		<span class="by">
 			if w.Pending {
-				pending
+				{ lang.T("pending") }
 			} else if w.LastActive != "" {
-				{ "read " + w.LastActive }
+				{ lang.T("read %s", w.LastActive) }
 			}
 		</span>
 		if w.BookID == "" && w.Progression != nil {
-			@progressBar("prog", *w.Progression)
+			@progressBar(lang, "prog", *w.Progression)
 		}
 	</article>
 }
@@ -107,27 +107,27 @@ templ workCard(prefix string, w WorkRow) {
 // viewToggle switches a browse page between the grid and the table. It
 // posts, like every other preference, so it works with scripting off and
 // is remembered on the next page.
-templ viewToggle(prefix string, csrf string, back string, current string) {
+templ viewToggle(prefix string, lang Lang, csrf string, back string, current string) {
 	<form class="viewtoggle" method="post" action={ prefix + "preferences" }>
 		<input type="hidden" name="csrf" value={ csrf }/>
 		<input type="hidden" name="back" value={ back }/>
 		if current == viewGrid {
-			<button class="on" type="submit" name="view" value="grid" aria-pressed="true">Grid</button>
-			<button type="submit" name="view" value="list" aria-pressed="false">List</button>
+			<button class="on" type="submit" name="view" value="grid" aria-pressed="true">{ lang.T("Grid") }</button>
+			<button type="submit" name="view" value="list" aria-pressed="false">{ lang.T("List") }</button>
 		} else {
-			<button type="submit" name="view" value="grid" aria-pressed="false">Grid</button>
-			<button class="on" type="submit" name="view" value="list" aria-pressed="true">List</button>
+			<button type="submit" name="view" value="grid" aria-pressed="false">{ lang.T("Grid") }</button>
+			<button class="on" type="submit" name="view" value="list" aria-pressed="true">{ lang.T("List") }</button>
 		}
 	</form>
 }
 
 // entityCard is an author, a series or a tag: no cover of its own, so
 // the tile says the name and how much of it there is.
-templ entityCard(prefix string, v EntitiesView, e EntityRow) {
+templ entityCard(prefix string, lang Lang, v EntitiesView, e EntityRow) {
 	<article class="bookcard entitycard">
 		<a class="art" href={ prefix + "entities/" + v.Kind + "/" + e.ID }>
 			<span class="name">{ e.Name }</span>
-			<span class="count">{ plural(e.BookCount, "book") }</span>
+			<span class="count">{ lang.Plural(e.BookCount, "book") }</span>
 		</a>
 	</article>
 }
@@ -136,8 +136,8 @@ templ entityCard(prefix string, v EntitiesView, e EntityRow) {
 // the fill's width is a class, because the CSP forbids a style
 // attribute, and the numbers sit on the element for anything that
 // cannot see the fill.
-templ progressBar(track string, f float64) {
-	<div class={ track } role="progressbar" aria-label={ pct(f) + " read" } aria-valuemin="0" aria-valuemax="100" aria-valuenow={ pctNum(f) }><span class={ pctClass(f) }></span></div>
+templ progressBar(lang Lang, track string, f float64) {
+	<div class={ track } role="progressbar" aria-label={ lang.T("%s read", pct(f)) } aria-valuemin="0" aria-valuemax="100" aria-valuenow={ pctNum(f) }><span class={ pctClass(f) }></span></div>
 }
 
 // emptyState presents a friendly placeholder with optional call to action.
