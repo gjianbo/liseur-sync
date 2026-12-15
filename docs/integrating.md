@@ -1398,9 +1398,11 @@ came from the last folder pass, an administrator's claim, or the
 calling reader's own claim.
 
 A Markdown book is still one file: a ZIP carrying the reader's export, with
-`media_type` set to `application/vnd.liseur.gitbook+zip`. Everything above
-holds unchanged — it has a `sha256`, a `filename` ending in `.zip` and
-contributors taken from the manifest — but three things differ:
+`media_type` set to `application/vnd.liseur.gitbook+zip`. The type is decided
+by the bytes and never by the name, so a bundle exported as `book.epub` is a
+bundle here too, and its `filename` is the archive's — it ends in `.zip`.
+Everything above holds unchanged (a `sha256`, contributors taken from the
+manifest); three things differ:
 
 - **Open it as a bundle, not as an EPUB.** The archive holds `manifest.json`,
   the GitBook source tree under `source/` and the rendered chapters under
@@ -1412,11 +1414,14 @@ contributors taken from the manifest — but three things differ:
   OPDS feeds leave these books out: KOReader and CrossPoint have no way to
   open one. The catalog API is the surface that lists them, because Liseur
   knows what the bytes are.
-- **Uploading one uses the same route with a `.zip` name.** It is validated
-  as a bundle — a manifest, a source tree with `SUMMARY.md`, and every path
-  it names present — and refused if it is only an archive. Bundles go into
-  plain folders; a Calibre library refuses them because a file Calibre does
-  not list would be invisible.
+- **Uploading one uses the same route.** The name it arrives under does not
+  choose the validator; `.zip` is the conventional one, not a requirement. It
+  is validated as a bundle — a manifest, the chapter files the manifest names,
+  and every path it references present — and refused if it is only an archive.
+  `SUMMARY.md` is optional: GitBook builds the tree from it when it is there
+  and from the top level of the directory when it is not. Bundles go into
+  plain folders; a Calibre library refuses them before anything is written,
+  because a file Calibre does not list would be invisible.
 
 Position and annotation payloads for these books carry an opaque locator of
 their own. Nothing in the op or annotation protocol changes, and this server

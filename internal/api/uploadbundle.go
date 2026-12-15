@@ -30,14 +30,10 @@ import (
 func (s *Server) inspectUpload(
 	ctx context.Context, file *os.File, size int64, filename string,
 ) (content.PublicationKind, epub.Metadata, error) {
+	limits := s.bundleLimits()
 	if strings.EqualFold(path.Ext(filename), ".zip") {
-		if _, err := gitbook.Validate(ctx, file, size, gitbook.DefaultLimits()); err != nil {
-			if code, ok := gitbook.ErrorCode(err); ok {
-				return "", epub.Metadata{}, uploadErr(
-					http.StatusUnprocessableEntity,
-					"that file is not a readable Markdown book bundle: "+string(code))
-			}
-			return "", epub.Metadata{}, uploadFailure(err)
+		if _, err := gitbook.Validate(ctx, file, size, limits); err != nil {
+			return "", epub.Metadata{}, uploadBundleFailure(err)
 		}
 		// A bundle carries its own metadata in the manifest, which the
 		// catalog gets from the pass. Nothing here can be written into a
@@ -53,6 +49,15 @@ func (s *Server) inspectUpload(
 		// either tells the client its book was refused — which a client
 		// that writes refusals down will believe permanently.
 		if code, ok := epub.ErrorCode(err); ok {
+			// A refusal by content is about the bytes, and one kind of file
+			// is a book the parser cannot see: a bundle exported under a
+			// book's name. The four-byte check comes first because the
+			// answer is almost always no.
+			if bundled, bundleErr := s.inspectArchive(ctx, file, size, limits); bundled {
+				return content.KindBundle, epub.Metadata{}, nil
+			} else if bundleErr != nil {
+				return "", epub.Metadata{}, bundleErr
+			}
 			return "", epub.Metadata{}, uploadErr(
 				http.StatusUnprocessableEntity,
 				"that file is not a readable EPUB: "+string(code))
@@ -60,6 +65,55 @@ func (s *Server) inspectUpload(
 		return "", epub.Metadata{}, uploadFailure(err)
 	}
 	return content.KindEPUB, result.Metadata, nil
+}
+
+// inspectArchive asks the second question a refused EPUB leaves open: are
+// these bytes a Markdown bundle under a name that lied?
+//
+// This is the upload half of the same dispatch the pass makes. Without it a
+// reader that exports a bundle as "book.epub" was refused with a 422 about
+// EPUB, which is a true statement about the name and a false one about the
+// book — and the file it made would be catalogued by a pass that could not
+// open it either.
+func (s *Server) inspectArchive(
+	ctx context.Context, file *os.File, size int64, limits gitbook.Limits,
+) (bool, error) {
+	if !gitbook.LooksLikeArchive(file, size) {
+		return false, nil
+	}
+	if _, err := gitbook.Validate(ctx, file, size, limits); err != nil {
+		if _, isContent := gitbook.ErrorCode(err); isContent {
+			// A ZIP that is not a bundle either: the EPUB refusal stands.
+			return false, nil
+		}
+		return false, uploadFailure(err)
+	}
+	return true, nil
+}
+
+// bundleLimits is the limit set a bundle is validated against here.
+//
+// It comes from the ingester rather than from the package defaults so this
+// route and the pass that catalogues the file agree on what a bundle may be;
+// two answers would let a file in through this door and have the scan reject
+// it a moment later.
+func (s *Server) bundleLimits() gitbook.Limits {
+	if s.Ingest == nil {
+		return gitbook.DefaultLimits()
+	}
+	return s.Ingest.BundleLimits()
+}
+
+// uploadBundleFailure is the answer to a bundle validation that did not
+// accept the file. A content error is the client's to fix; anything else is
+// this server's, and the two must not be confused.
+func uploadBundleFailure(err error) error {
+	if code, ok := gitbook.ErrorCode(err); ok {
+		return uploadErr(
+			http.StatusUnprocessableEntity,
+			"that file is not a readable Markdown book bundle: "+string(code))
+	}
+	return uploadFailure(err)
 }
 
 // uploadFailure is the answer to a validation that did not finish. A

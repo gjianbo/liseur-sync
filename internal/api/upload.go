@@ -20,6 +20,7 @@ import (
 	"github.com/chmouel/liseur-sync/internal/content"
 	"github.com/chmouel/liseur-sync/internal/cover"
 	"github.com/chmouel/liseur-sync/internal/epub"
+	"github.com/chmouel/liseur-sync/internal/gitbook"
 	"github.com/chmouel/liseur-sync/internal/store"
 )
 
@@ -36,6 +37,11 @@ type BookIngest interface {
 	IngestAudiobook(
 		ctx context.Context, folder store.Folder, book store.CatalogBook, up content.AudiobookUpload,
 	) (string, error)
+	// BundleLimits is what a Markdown bundle is validated against, so the
+	// route that accepts one and the pass that catalogues it ask the same
+	// question. Reaching for the package defaults here instead would give a
+	// deployment that configures them two answers.
+	BundleLimits() gitbook.Limits
 }
 
 // HandleUploadBook implements POST /v1/folders/{folder}/books.
@@ -244,6 +250,17 @@ func (s *Server) receiveUpload(
 		return UploadResult{}, err
 	}
 	defer spooled.cleanup()
+
+	// A bundle cannot live in a Calibre library — Calibre's inventory is
+	// metadata.db, and a file it does not list is a book nobody can see. The
+	// answer belongs here rather than at the write, because everything
+	// between costs something a refusal does not need: the digest lookup, a
+	// cover extracted from an archive that has none, and the spool still on
+	// disk while it all happens.
+	if folder.Kind == store.FolderCalibre && spooled.kind == content.KindBundle {
+		return UploadResult{}, uploadErr(http.StatusUnprocessableEntity,
+			"a Markdown book goes into a plain folder, not a Calibre library")
+	}
 
 	// From here to the write, one at a time: the check below is only
 	// worth anything if nothing can be written between it and the

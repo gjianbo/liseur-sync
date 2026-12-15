@@ -143,6 +143,15 @@ D0-01 完成后，服务端校验链和 Android 导出链可以分别开发，�
   - 测试：`RemoteCatalogRepositoryTest` 3 例（bundle 被列出、已下载的按摘要排除、上传的按目录 id 排除）；`BulkDownloadTest` 1 例（`limitedTo` 在 books/bundles 同一处切）。
   - 已知边界：bundle 下载不参与批量下载的「剩余空间」守卫（`BookDownloadWorker` 的 `KEY_GUARD_SPACE`），空间不够时由导入失败兜底；批量中止（取消/账号切换）会通过 tag 一起取消。
 
+## 服务端审核发现的问题（2026-12-15，已修）
+
+- [x] **M1-09 · bundle 被改成 `.epub` 后整条链失效**（服务端，`internal/gitbook/sniff.go`、`internal/content/`、`internal/api/uploadbundle.go`）。扫描只看扩展名分派：`book.epub` 交给 EPUB 校验器 → 失败 → 命中「按文件名编目」容错 → 变成 `application/epub+zip` + `BookActive` → 书架出现 Read 按钮 → 点击 415；同一份字节上传则被 422 拒收，客户端连重发都做不到。这正是 commit message 里「format 而非文件名判定」没做到的地方。
+  - 修法：先 EPUB 后 bundle（EPUB 本身是 ZIP，反过来会让每个正常 EPUB 白跑一遍全量解压）。`readBook` 返回第二个值「EPUB 解析是否成功」，失败时 `bundleAfterEPUBRefusal` 先读四字节闻 ZIP 魔数，是 ZIP 再 `gitbook.Validate`；通过就按 bundle 编目，并把 `OriginalFilename` 改成 `.zip`（`RelativePath` 不动，那是文件真实位置）。上传入口走同一条二次判断。
+  - 指纹跟着字节走：`fingerprintIfMissingFor` 对没有指纹的书先闻魔数，bundle 即使叫 `.epub` 也不会被签 `partial-md5`（两个 ZIP 前缀可能同名两本不同的书）。
+  - 验证：content 三例（`.epub` 名的 bundle 观察成 bundle、真坏 EPUB 仍按文件名编目、普通 ZIP 不改判定）、api 两例（`.epub` 名的 bundle 上传 201 且落盘 `.zip`、垃圾文件仍 422）。
+- [x] **M1-10 · 上传与扫描用两套 limits**（服务端，`content.Reconciler.BundleLimits`、`content.Ingester.BundleLimits`、`api.BookIngest`）。`inspectUpload` 用 `gitbook.DefaultLimits()`，pass 用 `r.bundleLimits()`，而 `NewReconciler` 从不设置 `r.bundles`，两处一旦配置不同就会「上传收下、扫描拒收」。现在走同一条：路由问 ingester，ingester 问 reconciler。测试断言两者相等。
+- [x] **M1-11 · `.ZIP` 落盘成 `Book.ZIP.zip`**（服务端，`content.bookStem`）。`isBundleName` 用 EqualFold 收大写扩展名，剥扩展名却是大小写敏感的 `TrimSuffix`。改成按 `path.Ext` + EqualFold 剥。测试补 `Harness Engineering.ZIP` → `Harness Engineering`。
+
 ## M3 · 高亮、笔记和书签
 
 先确定持久化标注身份与删书生命周期，再接三类动作。此阶段复用 M2 接收机制和现有标注 API。

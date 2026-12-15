@@ -91,6 +91,114 @@ func TestUploadCataloguesABundle(t *testing.T) {
 	}
 }
 
+// TestUploadCataloguesABundleNamedAsAnEPUB is the upload half of the P1
+// dispatch: the bytes are a bundle, the name says EPUB, and the route must
+// answer with the file it actually received. Refusing with "not a readable
+// EPUB" was true about the name and false about the book, and it left the
+// reader no way to send the same export again.
+func TestUploadCataloguesABundleNamedAsAnEPUB(t *testing.T) {
+	f := newFolderFixture(t)
+	f.allowUploads(t)
+	token := f.mintToken(t, f.user.ID, store.ScopeLibraryUpload)
+
+	resp, got := f.upload(t, token, "harness.epub",
+		makeBundle(t, "Harness Engineering", "Ada Lovelace"))
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201 (%v)", resp.StatusCode, got)
+	}
+	relative, _ := got["relative_path"].(string)
+	if filepath.Ext(relative) != ".zip" {
+		t.Fatalf("relative_path = %q, want the archive it really is", relative)
+	}
+	if _, err := os.Stat(filepath.Join(f.root, relative)); err != nil {
+		t.Fatalf("the bundle is not on the disk: %v", err)
+	}
+	book, err := f.st.CatalogBookByID(t.Context(), "", got["book_id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if book.MediaType != gitbook.MediaType {
+		t.Fatalf("media type = %q, want %q", book.MediaType, gitbook.MediaType)
+	}
+	if book.Title != "Harness Engineering" {
+		t.Fatalf("title = %q", book.Title)
+	}
+}
+
+// TestUploadRefusesAGarbageFileCalledAnEPUB keeps the fallback honest: a file
+// that is neither a bundle nor an EPUB is still a 422 about the book, not a
+// second chance that swallows the error.
+func TestUploadRefusesAGarbageFileCalledAnEPUB(t *testing.T) {
+	f := newFolderFixture(t)
+	f.allowUploads(t)
+	token := f.mintToken(t, f.user.ID, store.ScopeLibraryUpload)
+
+	resp, got := f.upload(t, token, "harness.epub", []byte("not an epub at all"))
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422 (%v)", resp.StatusCode, got)
+	}
+	entries, err := os.ReadDir(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("a refused upload left %d files behind", len(entries))
+	}
+}
+
+// TestUploadRefusesABundleInACalibreFolderBeforeDoingAnyWork is P6: the
+// refusal used to arrive from the write, after a digest lookup and after a
+// cover had been fished out of an archive that has none. Nothing may be
+// written, no book row may appear, and the spool must be gone.
+func TestUploadRefusesABundleInACalibreFolder(t *testing.T) {
+	f := newFolderFixture(t)
+	library := store.Folder{
+		ID: store.NewID(), Name: "Calibre", RootPath: newCalibreLibrary(t),
+		Kind: store.FolderCalibre, AcceptsUploads: true,
+	}
+	if err := f.st.CreateFolder(t.Context(), library); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.AssignUserFolder(t.Context(), f.user.ID, library.ID); err != nil {
+		t.Fatal(err)
+	}
+	token := f.mintToken(t, f.user.ID, store.ScopeLibraryUpload)
+	saved := f.folder
+	f.folder = library
+	resp, got := f.upload(t, token, "harness.zip",
+		makeBundle(t, "Harness Engineering", "Ada Lovelace"))
+	f.folder = saved
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422 (%v)", resp.StatusCode, got)
+	}
+	entries, err := os.ReadDir(library.RootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != "metadata.db" {
+			t.Fatalf("a refused bundle left %q in the library", entry.Name())
+		}
+	}
+	assertNoSpool(t, f.srv.Cfg.Content.CacheDir)
+}
+
+// TestUploadValidatesBundlesWithThePassLimits pins the one answer to "how big
+// may a bundle be". The route asked the package defaults while the pass asked
+// the reconciler, so a deployment that configured them would have accepted a
+// file here and refused it a moment later in the scan.
+func TestUploadValidatesBundlesWithThePassLimits(t *testing.T) {
+	f := newFolderFixture(t)
+	fromRoute := f.srv.Ingest.BundleLimits()
+	fromPass := f.rec.BundleLimits()
+	if fromRoute != fromPass {
+		t.Fatalf("route limits %+v, pass limits %+v", fromRoute, fromPass)
+	}
+	if fromRoute != gitbook.DefaultLimits() {
+		t.Fatalf("limits = %+v, want the package defaults", fromRoute)
+	}
+}
+
 // TestUploadSaysWhatIsWrongWithAnArchive is the difference between a
 // refusal a reader can act on and one that reads like a bug: an archive that
 // is not a bundle is not a broken EPUB.
@@ -173,6 +281,11 @@ func (b *blindIngest) Ingest(
 	}
 	return relative, err
 }
+
+// BundleLimits answers with the package defaults: this double never reaches
+// the reconciler, and the limits it would have returned are the ones the route
+// falls back to anyway.
+func (b *blindIngest) BundleLimits() gitbook.Limits { return gitbook.DefaultLimits() }
 
 func (b *blindIngest) IngestAudiobook(
 	context.Context, store.Folder, store.CatalogBook, content.AudiobookUpload,

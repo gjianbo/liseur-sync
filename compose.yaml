@@ -25,7 +25,9 @@
 # there. It never modifies, renames or deletes one.
 
 x-app: &app
-  image: ghcr.io/chmouel/liseur-sync:latest
+  # Override with LISEUR_IMAGE for a fork's registry, e.g.
+  # LISEUR_IMAGE=ghcr.io/gjianbo/liseur-sync:latest in .env.
+  image: ${LISEUR_IMAGE:-ghcr.io/chmouel/liseur-sync:latest}
   build: .
   # Upgrades are `docker compose up -d`, and that only works if the tag
   # is re-resolved: `docker pull` alone updates the tag while the

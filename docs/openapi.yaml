@@ -2605,10 +2605,14 @@ paths:
                   type: string
                   format: binary
                   description: |
-                    The publication. An EPUB (`application/epub+zip`, a `.epub`
-                    name) or a Markdown book bundle
-                    (`application/vnd.liseur.gitbook+zip`, a `.zip` name).
-                    Other parts are ignored.
+                    The publication. An EPUB (`application/epub+zip`) or a
+                    Markdown book bundle
+                    (`application/vnd.liseur.gitbook+zip`). The name is a hint
+                    and the bytes are the fact: the server asks the EPUB
+                    validator first and, when that refuses, asks whether the
+                    bytes are a bundle — so an export named `book.epub` is
+                    taken as the bundle it is, and a plain archive named
+                    `book.zip` is refused as neither. Other parts are ignored.
       responses:
         "201":
           description: The book was written and the pass catalogued it.
@@ -2661,9 +2665,10 @@ paths:
             A Calibre library that is busy. Close Calibre and retry.
         "413": { description: Larger than `content.max_upload_bytes` }
         "422": |
-          Not a readable publication: an EPUB that does not parse, an archive
-          that is not a Markdown book bundle, or a bundle offered to a Calibre
-          folder (bundles go in plain folders only).
+          Not a readable publication: bytes that are neither an EPUB that
+          parses nor a Markdown book bundle, or a bundle offered to a Calibre
+          folder (bundles go in plain folders only). A bundle whose name says
+          `.epub` is accepted; a ZIP that is not a bundle is not.
         "503": { description: This server is running without a folder watcher }
 
   /v1/folders/{folder}/search:

@@ -81,6 +81,14 @@ func (r *Reconciler) bundleLimits() gitbook.Limits {
 	return gitbook.DefaultLimits()
 }
 
+// BundleLimits publishes the limits a pass validates bundles with.
+//
+// The upload route has to decide whether a bundle is readable before a folder
+// is chosen, and the pass decides again afterwards. Two limit sets would let
+// a file be accepted on upload and refused by the scan that catalogues it, so
+// the route asks this rather than reaching for the package defaults.
+func (r *Reconciler) BundleLimits() gitbook.Limits { return r.bundleLimits() }
+
 // observeBundle reads one Markdown bundle into a catalog observation.
 //
 // It is the bundle's counterpart to readBook, and the difference between
@@ -172,10 +180,41 @@ func (r *Reconciler) logger() *slog.Logger {
 func (r *Reconciler) readObservedBook(
 	ctx context.Context, rootPath string, file ScannedFile, inSeries bool,
 ) (store.ObservedBook, bool, error) {
-	if !isBundleName(file.RelativePath) {
-		obs, err := r.readBook(ctx, rootPath, file, inSeries)
+	if isBundleName(file.RelativePath) {
+		return r.readNamedBundle(ctx, rootPath, file, inSeries)
+	}
+	// EPUB first, bundle second, and the order is not free either way: both
+	// formats are ZIPs and both validators walk every entry, so whichever
+	// runs first reads the whole file. It is a count argument — EPUBs are the
+	// shelf and bundles are the exception — so the exception pays for the
+	// second look and the shelf does not.
+	obs, parsed, err := r.readBook(ctx, rootPath, file, inSeries)
+	if err != nil || parsed {
 		return obs, true, err
 	}
+	// The EPUB parser refused it. Usually that is the whole story: the file
+	// is not a publication, and obs already catalogues it from its name. Not
+	// always, though — a reader that exports a bundle as "book.epub" wrote a
+	// perfectly good book, and only the name disagrees with the bytes. What
+	// the file is decides, so the archive gets the last word.
+	bundled, isBundle, err := r.bundleAfterEPUBRefusal(ctx, rootPath, file, inSeries)
+	if err != nil {
+		return store.ObservedBook{}, false, err
+	}
+	if isBundle {
+		return bundled, true, nil
+	}
+	return obs, true, nil
+}
+
+// readNamedBundle is the branch for a file whose name claims a bundle.
+//
+// An archive that fails validation is skipped rather than catalogued: a plain
+// ZIP in a watched folder is somebody's backup, and turning it into a book
+// named after the file would fill a shelf with things nothing can open.
+func (r *Reconciler) readNamedBundle(
+	ctx context.Context, rootPath string, file ScannedFile, inSeries bool,
+) (store.ObservedBook, bool, error) {
 	obs, err := r.observeBundle(ctx, rootPath, file)
 	if err != nil {
 		if _, isContent := gitbook.ErrorCode(err); isContent {
@@ -189,6 +228,75 @@ func (r *Reconciler) readObservedBook(
 	}
 	applyFilename(&obs, file.RelativePath, inSeries)
 	return obs, true, nil
+}
+
+// bundleAfterEPUBRefusal asks the archive whether a file the EPUB parser
+// refused is a bundle under a name that lied.
+//
+// This is the half of the dispatch a name cannot do. Without it a bundle
+// renamed to ".epub" was catalogued from its name as an EPUB, marked active,
+// given a Read button, and handed to a reader that answered 415 — and the
+// upload route refused the same bytes with a 422, so the file could not even
+// be re-sent under a name the server would accept.
+func (r *Reconciler) bundleAfterEPUBRefusal(
+	ctx context.Context, rootPath string, file ScannedFile, inSeries bool,
+) (store.ObservedBook, bool, error) {
+	archive, err := looksLikeArchiveAt(rootPath, file.RelativePath)
+	if err != nil {
+		return store.ObservedBook{}, false, err
+	}
+	if !archive {
+		return store.ObservedBook{}, false, nil
+	}
+	obs, err := r.observeBundle(ctx, rootPath, file)
+	if err != nil {
+		if _, isContent := gitbook.ErrorCode(err); isContent {
+			// A ZIP that is not a bundle either. The EPUB parser's refusal
+			// stands and the file keeps the name-derived catalog row.
+			return store.ObservedBook{}, false, nil
+		}
+		return store.ObservedBook{}, false, err
+	}
+	applyFilename(&obs, file.RelativePath, inSeries)
+	// The catalog records what the file is, not what the request called it: a
+	// bundle served as "book.epub" would be handed to an EPUB reader that
+	// cannot open it. The relative path is untouched — that is where the file
+	// actually lives.
+	obs.OriginalFilename = bundleFilename(file.RelativePath)
+	r.logger().Info("cataloguing a Markdown bundle named as a book",
+		"path", file.RelativePath)
+	return obs, true, nil
+}
+
+// looksLikeArchiveAt answers the cheap half of the bundle question for a file
+// under a folder root: do these bytes start like a ZIP?
+//
+// It opens the file for four bytes rather than handing it to the validator,
+// because the answer "no" is the common one and it costs nothing to get. The
+// root is opened read-only and the open refuses symlinks, the same way every
+// other read in this package does.
+func looksLikeArchiveAt(rootPath, relativePath string) (bool, error) {
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return false, fmt.Errorf("%w: %s: %v", ErrRootMissing, rootPath, err)
+	}
+	defer root.Close()
+
+	opened, err := root.OpenFile(
+		relativePath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return false, err
+	}
+	defer opened.Close()
+
+	info, err := opened.Stat()
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() {
+		return false, ErrUnsafePath
+	}
+	return gitbook.LooksLikeArchive(opened, info.Size()), nil
 }
 
 // fingerprintIfMissingFor is fingerprintIfMissing with the bundle exclusion
@@ -205,7 +313,32 @@ func (r *Reconciler) fingerprintIfMissingFor(
 	if isBundleName(file.RelativePath) {
 		return ""
 	}
+	// A bundle the pass found under another name never gets a fingerprint —
+	// readObservedBook gives it none — so the exclusion has to follow the
+	// bytes and not the name, or every pass would open it to compute the one
+	// value that must not exist for it. The read is four bytes and only
+	// happens for a file the catalog has no fingerprint for.
+	if prior.PartialMD5 == "" {
+		archive, err := looksLikeArchiveAt(rootPath, file.RelativePath)
+		if err == nil && archive {
+			return ""
+		}
+	}
 	return r.fingerprintIfMissing(rootPath, prior, file)
+}
+
+// bundleFilename is the name a bundle is catalogued under when the pass found
+// it under a name that lied.
+//
+// Only the extension moves: the file is still at its relative path, and this
+// is the name a client is offered when it saves or opens the book.
+func bundleFilename(relative string) string {
+	base := path.Base(relative)
+	ext := path.Ext(base)
+	if strings.EqualFold(ext, bundleExtension) {
+		return base
+	}
+	return strings.TrimSuffix(base, ext) + bundleExtension
 }
 
 // bundleSuffix is the extension Place gives an upload.
@@ -223,15 +356,21 @@ func bundleSuffix(up Upload) string {
 
 // bookStem is the name Place builds candidates from.
 //
-// SanitizeBookFilename strips a ".epub" and nothing else, because that was
-// the only publication it knew. A bundle needs its own extension removed
-// before one is added back, or "Harness.zip" would be written as
-// "Harness.zip.zip"; the extension a scan looks for is added by
-// bundleSuffix, never carried in from the request.
+// SanitizeBookFilename strips a ".epub" and nothing else, because that was the
+// only publication it knew, and it does it case-sensitively. The extension a
+// scan looks for is added back by bundleSuffix, never carried in from the
+// request, so whatever the request called the file has to come off first — or
+// "Harness.zip" is written as "Harness.zip.zip" and "Harness.ZIP" as
+// "Harness.ZIP.zip". EqualFold because the dispatch accepts ".ZIP" as a name.
 func bookStem(up Upload) string {
 	stem := SanitizeBookFilename(up.Base)
-	if up.Kind == KindBundle {
-		stem = strings.TrimSuffix(stem, bundleExtension)
+	// Either extension comes off, not just the kind's own: the name a file
+	// arrived under is a hint the dispatch has already stopped believing, and
+	// a bundle exported as "Book.EPUB" must not be written as
+	// "Book.EPUB.zip".
+	if ext := path.Ext(stem); strings.EqualFold(ext, bundleExtension) ||
+		strings.EqualFold(ext, publicationExtension) {
+		stem = stem[:len(stem)-len(ext)]
 	}
 	if stem == "" {
 		stem = "book"
@@ -320,4 +459,3 @@ func (r *cancelReader) Read(buffer []byte) (int, error) {
 	}
 	return r.src.Read(buffer)
 }
-

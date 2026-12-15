@@ -36,9 +36,13 @@ const (
 	AssetsDir     = "assets"
 )
 
-// SummaryName is the file that makes a GitBook tree a book. Its presence
-// under source/ is what separates a bundle from an ordinary archive somebody
-// dropped into a watched folder.
+// SummaryName is the table of contents a GitBook tree may carry.
+//
+// It is optional, and the validator does not read it: GitBook builds from a
+// SUMMARY.md when one is there and otherwise takes the top level of the
+// directory, so a book whose owner never wrote one still exports, still has
+// chapters, and still opens. What tells this server which chapters a bundle
+// has is the manifest, written by the reader that rendered them.
 const SummaryName = "SUMMARY.md"
 
 // MediaType is what a catalog row for a bundle carries. It is deliberately
@@ -65,9 +69,9 @@ type Manifest struct {
 	// over paths and bytes. Two devices that imported the same tree produce
 	// the same value, which is what lets one of them adopt a book the other
 	// already had instead of minting a second copy.
-	SourceFingerprint string    `json:"source_fingerprint,omitempty"`
-	Title             string    `json:"title,omitempty"`
-	Author            string    `json:"author,omitempty"`
+	SourceFingerprint string `json:"source_fingerprint,omitempty"`
+	Title             string `json:"title,omitempty"`
+	Author            string `json:"author,omitempty"`
 	// Cover is a path relative to assets/, or empty when the book has none.
 	Cover    string    `json:"cover,omitempty"`
 	Chapters []Chapter `json:"chapters"`

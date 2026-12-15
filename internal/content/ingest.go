@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/chmouel/liseur-sync/internal/epub"
+	"github.com/chmouel/liseur-sync/internal/gitbook"
 	"github.com/chmouel/liseur-sync/internal/store"
 )
 
@@ -185,6 +186,17 @@ type Ingester struct{ rec *Reconciler }
 // idempotent, so the two firing at once is not a problem worth locking
 // against.
 func NewIngester(rec *Reconciler) *Ingester { return &Ingester{rec: rec} }
+
+// BundleLimits is what the upload route validates a bundle against before a
+// folder is chosen, so it asks the same question the pass will ask afterwards.
+// An ingester with no reconciler behind it — a test double, a disabled route
+// — answers with the package defaults rather than refusing everything.
+func (i *Ingester) BundleLimits() gitbook.Limits {
+	if i == nil || i.rec == nil {
+		return gitbook.DefaultLimits()
+	}
+	return i.rec.BundleLimits()
+}
 
 // Ingest writes the publication into the folder and reads the folder
 // back.

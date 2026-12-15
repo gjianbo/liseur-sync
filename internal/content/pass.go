@@ -242,39 +242,45 @@ func (r *Reconciler) fingerprintIfMissing(
 // readBook opens one publication and turns it into an observation:
 // digest, embedded metadata, and whatever the filename says that the
 // file itself did not.
+//
+// The second result is whether the EPUB parser accepted the file. A false
+// there is not an error: the observation is still usable and catalogued from
+// the name. It is returned because the caller has to be able to tell the two
+// apart — a file the parser refused may be a bundle under a name that lied,
+// and only the caller knows to look.
 func (r *Reconciler) readBook(
 	ctx context.Context, rootPath string, file ScannedFile, inSeries bool,
-) (store.ObservedBook, error) {
+) (store.ObservedBook, bool, error) {
 	root, err := os.OpenRoot(rootPath)
 	if err != nil {
-		return store.ObservedBook{}, fmt.Errorf("%w: %s: %v",
+		return store.ObservedBook{}, false, fmt.Errorf("%w: %s: %v",
 			ErrRootMissing, rootPath, err)
 	}
 	defer root.Close()
 
 	opened, err := root.OpenFile(file.RelativePath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return store.ObservedBook{}, err
+		return store.ObservedBook{}, false, err
 	}
 	defer opened.Close()
 
 	info, err := opened.Stat()
 	if err != nil {
-		return store.ObservedBook{}, err
+		return store.ObservedBook{}, false, err
 	}
 	if !info.Mode().IsRegular() {
-		return store.ObservedBook{}, ErrUnsafePath
+		return store.ObservedBook{}, false, ErrUnsafePath
 	}
 
 	digest := sha256.New()
 	if _, err := io.Copy(digest, opened); err != nil {
-		return store.ObservedBook{}, err
+		return store.ObservedBook{}, false, err
 	}
 	// Read positionally, so it does not disturb the offset the copy
 	// above left behind and the EPUB read below starts from.
 	fingerprint, err := workident.PartialMD5(opened, info.Size())
 	if err != nil {
-		return store.ObservedBook{}, err
+		return store.ObservedBook{}, false, err
 	}
 	obs := store.ObservedBook{
 		RelativePath:     file.RelativePath,
@@ -291,16 +297,17 @@ func (r *Reconciler) readBook(
 		// A file that is not a readable EPUB is still a file somebody
 		// put in their library, and refusing to catalog it would make it
 		// invisible with no way to find out why. It is catalogued from
-		// its name, and the failure is the caller's to log.
+		// its name, and the failure is the caller's to log — including
+		// when the caller turns out to be able to identify it after all.
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return store.ObservedBook{}, err
+			return store.ObservedBook{}, false, err
 		}
 		applyFilename(&obs, file.RelativePath, inSeries)
-		return obs, nil
+		return obs, false, nil
 	}
 	applyEPUB(&obs, result.Metadata)
 	applyFilename(&obs, file.RelativePath, inSeries)
-	return obs, nil
+	return obs, true, nil
 }
 
 // applyEPUB copies what the publication says about itself.

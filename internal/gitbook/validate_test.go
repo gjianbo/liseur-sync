@@ -52,13 +52,13 @@ func newBundle(t *testing.T) *bundleBuilder {
 			Assets: []Asset{{Path: "cover.png", Type: "image/png"}},
 		},
 		entries: map[string]string{
-			"source/SUMMARY.md":            "- [Intro](intro.md)\n  - [Run](deploy/run.md)\n",
-			"source/intro.md":              "# Intro\n",
-			"source/deploy/run.md":         "# Run\n",
-			"html/intro.md.html":           "<h1>Intro</h1>",
-			"html/deploy/run.md.html":      "<h1>Run</h1>",
-			"assets/cover.png":             "\x89PNG",
-			"source/book.json":             `{"title":"Harness Engineering"}`,
+			"source/SUMMARY.md":             "- [Intro](intro.md)\n  - [Run](deploy/run.md)\n",
+			"source/intro.md":               "# Intro\n",
+			"source/deploy/run.md":          "# Run\n",
+			"html/intro.md.html":            "<h1>Intro</h1>",
+			"html/deploy/run.md.html":       "<h1>Run</h1>",
+			"assets/cover.png":              "\x89PNG",
+			"source/book.json":              `{"title":"Harness Engineering"}`,
 			"html/deploy/run.md.html.extra": "kept",
 		},
 		dropped: map[string]bool{},
@@ -183,6 +183,21 @@ func TestValidateAcceptsAReaderExportedBundle(t *testing.T) {
 	}
 }
 
+// TestValidateAcceptsABundleWithNoSummary is the rule GitBook itself applies:
+// a tree with no SUMMARY.md is a book whose chapters are what the top level
+// holds. The manifest already says which those are, in which order, under
+// which title, so requiring the file would refuse every book nobody
+// hand-ordered while proving nothing about the bytes.
+func TestValidateAcceptsABundleWithNoSummary(t *testing.T) {
+	result, err := validateBytes(t, newBundle(t).drop("source/SUMMARY.md").bytes())
+	if err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if result.Metadata.Chapters != 2 {
+		t.Errorf("chapters = %d, want 2", result.Metadata.Chapters)
+	}
+}
+
 func TestValidateKeepsTheChapterOrderTheReaderWrote(t *testing.T) {
 	result, err := validateBytes(t, newBundle(t).bytes())
 	if err != nil {
@@ -229,13 +244,6 @@ func TestValidateRejects(t *testing.T) {
 				return b.edit(func(m *Manifest) { m.Version = 2 })
 			},
 			code: CodeUnsupported, reason: "entries may mean something else in v2",
-		},
-		{
-			name: "no source tree",
-			build: func(b *bundleBuilder) *bundleBuilder {
-				return b.drop("source/SUMMARY.md")
-			},
-			code: CodeInvalidBundle, reason: "a bundle carries a GitBook tree",
 		},
 		{
 			name: "chapter html missing",

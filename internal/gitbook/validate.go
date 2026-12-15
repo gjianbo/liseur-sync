@@ -213,14 +213,16 @@ func Validate(
 }
 
 // checkManifestEntries is the part that makes a bundle a book rather than a
-// zip with a JSON file in it: every path the manifest names has to exist,
-// and the source has to carry the SUMMARY a GitBook tree is defined by.
+// zip with a JSON file in it: every path the manifest names has to exist.
+//
+// SUMMARY.md is deliberately not required. GitBook builds a book from one
+// when it is there and otherwise walks the top level of the directory, so a
+// tree a reader imported without a SUMMARY is still a book to the reader
+// that exported it — and the reader is the renderer. Requiring the file
+// here would refuse the bundle of every book its owner never hand-ordered,
+// and the manifest already answers what this server needs: which source
+// file each chapter came from, in which order, under which title.
 func checkManifestEntries(manifest Manifest, entries map[string]*zip.File) error {
-	if _, ok := entries[SourceDir+"/"+SummaryName]; !ok {
-		return fail(CodeInvalidBundle, fmt.Errorf(
-			"%s/%s is missing: a bundle carries a GitBook source tree",
-			SourceDir, SummaryName))
-	}
 	if len(manifest.Chapters) == 0 {
 		return fail(CodeInvalidBundle, errors.New("the bundle has no chapters"))
 	}

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/chmouel/liseur-sync/internal/epub"
 	"github.com/chmouel/liseur-sync/internal/gitbook"
 	"github.com/chmouel/liseur-sync/internal/store"
 )
@@ -87,9 +88,31 @@ func TestBookStemKeepsOneExtension(t *testing.T) {
 			want: "Harness Engineering",
 		},
 		{
+			// isBundleName accepts ".ZIP" as a bundle name, so a case-blind
+			// strip is what keeps "Harness.ZIP.zip" off the disk.
+			name: "bundle from a shouted zip name",
+			up:   Upload{Base: "Harness Engineering.ZIP", Kind: KindBundle},
+			want: "Harness Engineering",
+		},
+		{
+			// The bundle branch must also honour a name that claims to be an
+			// EPUB: the dispatch believes the bytes, not the suffix.
+			name: "bundle from an epub name",
+			up:   Upload{Base: "Harness Engineering.EPUB", Kind: KindBundle},
+			want: "Harness Engineering",
+		},
+		{
 			name: "bundle from a bare name",
 			up:   Upload{Base: "Harness Engineering", Kind: KindBundle},
 			want: "Harness Engineering",
+		},
+		{
+			// SanitizeBookFilename trims a lowercase ".epub" only, so the
+			// stem rule strips the kind's own extension itself rather than
+			// trusting it.
+			name: "epub from a shouted name",
+			up:   Upload{Base: "Ann Leckie - Ancillary Justice.EPUB", Kind: KindEPUB},
+			want: "Ann Leckie - Ancillary Justice",
 		},
 		{
 			name: "epub keeps its old behaviour",
@@ -274,6 +297,118 @@ func TestObserveBundleRejectsAPlainArchive(t *testing.T) {
 	}
 	if isBook {
 		t.Fatal("a plain archive was reported as a book")
+	}
+}
+
+// TestReadObservedBookFindsABundleUnderAnEPUBName is the P1 dispatch, on the
+// side the pass runs: a reader that exports a bundle as "Book.epub" wrote a
+// book, and the parser's refusal of the name was never a statement about the
+// file. Before this the file became an EPUB row nothing could open.
+func TestReadObservedBookFindsABundleUnderAnEPUBName(t *testing.T) {
+	root := t.TempDir()
+	body := bundleBytes(t, "Harness Engineering", "Ada Lovelace")
+	if err := os.WriteFile(filepath.Join(root, "Harness Engineering.epub"),
+		body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reconciler := &Reconciler{epub: epub.DefaultLimits()}
+	obs, isBook, err := reconciler.readObservedBook(t.Context(), root, ScannedFile{
+		RelativePath: "Harness Engineering.epub",
+		SizeBytes:    int64(len(body)),
+	}, false)
+	if err != nil {
+		t.Fatalf("readObservedBook: %v", err)
+	}
+	if !isBook {
+		t.Fatal("a bundle under an .epub name was not reported as a book")
+	}
+	if obs.MediaType != gitbook.MediaType {
+		t.Errorf("media type = %q, want %q", obs.MediaType, gitbook.MediaType)
+	}
+	if obs.Title != "Harness Engineering" {
+		t.Errorf("title = %q, want the manifest's", obs.Title)
+	}
+	// The relative path is where the file actually is; the name a client is
+	// offered is the archive it really has.
+	if obs.RelativePath != "Harness Engineering.epub" {
+		t.Errorf("relative path = %q", obs.RelativePath)
+	}
+	if obs.OriginalFilename != "Harness Engineering.zip" {
+		t.Errorf("original filename = %q, want a .zip", obs.OriginalFilename)
+	}
+	if obs.PartialMD5 != "" {
+		t.Errorf("a bundle was fingerprinted: %q", obs.PartialMD5)
+	}
+}
+
+// TestReadObservedBookStillCatalogsABrokenEPUBFromItsName is the regression
+// the bundle fallback could have caused: a file that fails both validators is
+// still what it always was — a publication catalogued from its name, visible
+// in the shelf, owned by whoever put it there.
+func TestReadObservedBookStillCatalogsABrokenEPUBFromItsName(t *testing.T) {
+	root := t.TempDir()
+	body := []byte("this is not a zip and not an epub")
+	if err := os.WriteFile(filepath.Join(root, "Ann Leckie - Ancillary Justice.epub"),
+		body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reconciler := &Reconciler{epub: epub.DefaultLimits()}
+	obs, isBook, err := reconciler.readObservedBook(t.Context(), root, ScannedFile{
+		RelativePath: "Ann Leckie - Ancillary Justice.epub",
+		SizeBytes:    int64(len(body)),
+	}, false)
+	if err != nil {
+		t.Fatalf("readObservedBook: %v", err)
+	}
+	if !isBook {
+		t.Fatal("an unreadable EPUB is still catalogued")
+	}
+	if obs.MediaType != "application/epub+zip" {
+		t.Errorf("media type = %q", obs.MediaType)
+	}
+	if obs.Title != "Ann Leckie - Ancillary Justice" {
+		t.Errorf("title = %q, want the one the name carries", obs.Title)
+	}
+	if obs.PartialMD5 == "" {
+		t.Error("an EPUB should still be fingerprinted")
+	}
+	if obs.OriginalFilename != "Ann Leckie - Ancillary Justice.epub" {
+		t.Errorf("original filename = %q", obs.OriginalFilename)
+	}
+}
+
+// TestReadObservedBookLeavesAPlainArchiveAloneUnderAnEPUBName is the other
+// half of the second look: a ZIP that is not a bundle gets no bundle row, and
+// keeps the name-derived one the EPUB parser's refusal already built.
+func TestReadObservedBookLeavesAPlainArchiveAloneUnderAnEPUBName(t *testing.T) {
+	root := t.TempDir()
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	file, _ := writer.Create("notes.txt")
+	_, _ = file.Write([]byte("nothing to see"))
+	_ = writer.Close()
+	if err := os.WriteFile(filepath.Join(root, "Journal.epub"), buffer.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reconciler := &Reconciler{epub: epub.DefaultLimits()}
+	obs, isBook, err := reconciler.readObservedBook(t.Context(), root, ScannedFile{
+		RelativePath: "Journal.epub",
+		SizeBytes:    int64(buffer.Len()),
+	}, false)
+	if err != nil {
+		t.Fatalf("readObservedBook: %v", err)
+	}
+	if !isBook {
+		t.Fatal("a ZIP under an .epub name is still catalogued from its name")
+	}
+	if obs.MediaType != "application/epub+zip" {
+		t.Fatalf("media type = %q, want the EPUB fallback", obs.MediaType)
+	}
+	if obs.Title != "Journal" {
+		t.Fatalf("title = %q", obs.Title)
 	}
 }
 
