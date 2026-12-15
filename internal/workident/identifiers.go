@@ -72,8 +72,11 @@ func ForCatalogBook(
 	for _, id := range ids {
 		add("dc", id.Value)
 	}
-	if fingerprint := TitleAuthorFingerprint(book.Title, author); fingerprint != "" {
-		add("ta", fingerprint)
+	// A bundle is identified by its bytes alone; see isBundleBook.
+	if !isBundleBook(book) {
+		if fingerprint := TitleAuthorFingerprint(book.Title, author); fingerprint != "" {
+			add("ta", fingerprint)
+		}
 	}
 	return Order(out)
 }

@@ -293,6 +293,7 @@ func (s *Server) opdsFolderPage(
 func (s *Server) opdsBookEntries(
 	ctx context.Context, userID string, books []store.CatalogBook,
 ) ([]opdsEntry, error) {
+	books = withoutBundles(books)
 	if len(books) == 0 {
 		return nil, nil
 	}

@@ -1397,6 +1397,31 @@ rather than sent as `0`, which would read as "first". `source` is
 came from the last folder pass, an administrator's claim, or the
 calling reader's own claim.
 
+A Markdown book is still one file: a ZIP carrying the reader's export, with
+`media_type` set to `application/vnd.liseur.gitbook+zip`. Everything above
+holds unchanged — it has a `sha256`, a `filename` ending in `.zip` and
+contributors taken from the manifest — but three things differ:
+
+- **Open it as a bundle, not as an EPUB.** The archive holds `manifest.json`,
+  the GitBook source tree under `source/` and the rendered chapters under
+  `html/`. `manifest.json` is the contract: chapters (source path, HTML path,
+  title, level, order), assets, the cover and the title and author. A client
+  that hands these bytes to an EPUB parser gets nothing.
+- **There is no rendered publication on this side.** The server never parses
+  or renders Markdown, so the browser reader answers `415` for this type and
+  OPDS feeds leave these books out: KOReader and CrossPoint have no way to
+  open one. The catalog API is the surface that lists them, because Liseur
+  knows what the bytes are.
+- **Uploading one uses the same route with a `.zip` name.** It is validated
+  as a bundle — a manifest, a source tree with `SUMMARY.md`, and every path
+  it names present — and refused if it is only an archive. Bundles go into
+  plain folders; a Calibre library refuses them because a file Calibre does
+  not list would be invisible.
+
+Position and annotation payloads for these books carry an opaque locator of
+their own. Nothing in the op or annotation protocol changes, and this server
+does not interpret the locator's shape.
+
 `sha256` is the digest of the file's content. It is what a client
 holding local files matches against the catalog, and it is never the
 address of anything inside the server. `size_bytes` is the length the

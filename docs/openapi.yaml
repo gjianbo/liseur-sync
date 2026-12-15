@@ -2580,6 +2580,16 @@ paths:
         gets a Calibre book: rows, Calibre's directory layout, a
         `cover.jpg` and a `metadata.opf`.
 
+        A Markdown book bundle is the second publication this route takes.
+        It is one ZIP whose `manifest.json` names the chapters, the source
+        tree and the rendered HTML, and it is written into a plain folder
+        as `<title>.zip` — never into a Calibre one, where a file Calibre
+        does not list would be invisible. The server validates the archive
+        and never renders Markdown: the HTML is the reader's export, which
+        is what keeps a position recorded on a phone addressing the same
+        document when the browser reads it. A ZIP that is not a bundle is
+        refused, not catalogued.
+
         The SHA-256 of the bytes is the idempotency key. There is no
         client-supplied key and no pending state: a retry after a lost
         connection is answered with the book the first attempt made.
@@ -2594,7 +2604,11 @@ paths:
                 file:
                   type: string
                   format: binary
-                  description: The EPUB. Other parts are ignored.
+                  description: |
+                    The publication. An EPUB (`application/epub+zip`, a `.epub`
+                    name) or a Markdown book bundle
+                    (`application/vnd.liseur.gitbook+zip`, a `.zip` name).
+                    Other parts are ignored.
       responses:
         "201":
           description: The book was written and the pass catalogued it.
@@ -2646,7 +2660,10 @@ paths:
           description: |
             A Calibre library that is busy. Close Calibre and retry.
         "413": { description: Larger than `content.max_upload_bytes` }
-        "422": { description: Not a readable EPUB }
+        "422": |
+          Not a readable publication: an EPUB that does not parse, an archive
+          that is not a Markdown book bundle, or a bundle offered to a Calibre
+          folder (bundles go in plain folders only).
         "503": { description: This server is running without a folder watcher }
 
   /v1/folders/{folder}/search:

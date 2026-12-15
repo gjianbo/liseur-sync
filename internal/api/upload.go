@@ -275,6 +275,8 @@ func (s *Server) receiveUpload(
 	up := content.Upload{
 		Source: spooled.file,
 		Size:   spooled.size,
+		SHA256: spooled.sha,
+		Kind:   spooled.kind,
 		Base: content.BookFilenameFrom(
 			spooled.meta.Title, firstAuthor(spooled.meta), spooled.filename),
 		Meta: spooled.meta,
@@ -290,6 +292,10 @@ func (s *Server) receiveUpload(
 	if errors.Is(err, content.ErrUploadsRefused) {
 		return UploadResult{}, uploadErr(http.StatusForbidden,
 			"this folder does not accept uploads")
+	}
+	if errors.Is(err, content.ErrBundleNotInCalibre) {
+		return UploadResult{}, uploadErr(http.StatusUnprocessableEntity,
+			"a Markdown book goes into a plain folder, not a Calibre library")
 	}
 	if errors.Is(err, calibre.ErrLocked) {
 		return UploadResult{}, uploadErr(http.StatusConflict,
@@ -335,6 +341,9 @@ type spooledUpload struct {
 	size     int64
 	filename string
 	meta     epub.Metadata
+	// kind is what the validator accepted, so the write path knows which
+	// extension to give the file.
+	kind content.PublicationKind
 }
 
 // uploadedCover renders the publication's cover as the JPEG Calibre
@@ -403,32 +412,16 @@ func (s *Server) spoolUpload(
 			"the upload was empty")
 	}
 
-	result, err := epub.Validate(r.Context(), file, size, s.Cfg.EPUBLimits())
-	if err != nil {
-		spooled.cleanup()
-		// Only a ValidationError is a statement about the file. A
-		// cancelled request and a mistake in how this server called the
-		// validator are this server's business, and answering 422 to
-		// either tells the client its book was refused — which a client
-		// that writes refusals down will believe permanently.
-		code, ok := epub.ErrorCode(err)
-		switch {
-		case ok:
-			return spooledUpload{}, uploadErr(http.StatusUnprocessableEntity,
-				"that file is not a readable EPUB: "+string(code))
-		case errors.Is(err, context.Canceled),
-			errors.Is(err, context.DeadlineExceeded):
-			return spooledUpload{}, uploadErr(clientClosedRequest,
-				"the upload was cancelled")
-		default:
-			slog.Error("upload: could not validate", "err", err)
-			return spooledUpload{}, uploadErr(http.StatusInternalServerError,
-				"the upload could not be checked")
-		}
-	}
 	spooled.sha = hex.EncodeToString(digest.Sum(nil))
 	spooled.size = size
-	spooled.meta = result.Metadata
+	// Which validator answers depends on what the file claims to be; the
+	// refusals it can produce are in uploadbundle.go.
+	spooled.kind, spooled.meta, err = s.inspectUpload(
+		r.Context(), file, size, filename)
+	if err != nil {
+		spooled.cleanup()
+		return spooledUpload{}, err
+	}
 	return spooled, nil
 }
 

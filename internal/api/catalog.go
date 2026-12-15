@@ -537,6 +537,11 @@ func downloadMediaType(stored string) string {
 func downloadFilename(b store.CatalogBook) string {
 	name := sanitizeFilename(b.OriginalFilename)
 	if name == "" {
+		// The extension is the only hint a client gets about what it just
+		// downloaded, so a bundle must not arrive called "book.epub".
+		if isBundleMediaType(b.MediaType) {
+			return "book.zip"
+		}
 		name = "book.epub"
 	}
 	return name

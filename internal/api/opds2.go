@@ -388,6 +388,7 @@ func (s *Server) writeOPDS2Publications(
 func (s *Server) opds2Publications(
 	ctx context.Context, userID string, books []store.CatalogBook,
 ) ([]opds2Pub, error) {
+	books = withoutBundles(books)
 	out := make([]opds2Pub, 0, len(books))
 	if len(books) == 0 {
 		return out, nil

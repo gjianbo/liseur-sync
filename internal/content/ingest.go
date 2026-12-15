@@ -9,9 +9,7 @@ import (
 	"io"
 	"os"
 	"path"
-	"strconv"
 	"strings"
-	"syscall"
 	"unicode"
 
 	"github.com/chmouel/liseur-sync/internal/epub"
@@ -61,32 +59,18 @@ func Place(
 	}
 	defer root.Close()
 
-	name := SanitizeBookFilename(up.Base)
-	for attempt := range maxNameAttempts {
-		candidate := name + ".epub"
-		if attempt > 0 {
-			candidate = name + " (" + strconv.Itoa(attempt+1) + ").epub"
-		}
-		file, err := root.OpenFile(candidate,
-			os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o644)
-		if errors.Is(err, os.ErrExist) {
-			continue
-		}
-		if err != nil {
-			return "", fmt.Errorf("content: create %q: %w", candidate, err)
-		}
-		if err := copyInto(ctx, file, up.Source); err != nil {
-			file.Close()
-			_ = root.Remove(candidate)
-			return "", err
-		}
-		if err := file.Close(); err != nil {
-			_ = root.Remove(candidate)
-			return "", fmt.Errorf("content: close %q: %w", candidate, err)
-		}
-		return candidate, nil
+	if up.Kind == KindBundle && folder.Kind == store.FolderCalibre {
+		return "", ErrBundleNotInCalibre
 	}
-	return "", ErrNameExhausted
+	stem := bookStem(up)
+	suffix := bundleSuffix(up)
+	// A retry whose first response was lost must not write a second copy of
+	// bytes that are already here: the catalog cannot answer that question
+	// yet, because nothing has catalogued them.
+	if reused, ok := reusePlacedFile(ctx, root, stem, suffix, up); ok {
+		return reused, nil
+	}
+	return placeFile(ctx, root, stem, suffix, up)
 }
 
 // copyInto streams and then syncs. The sync is what makes the file
@@ -176,6 +160,13 @@ func BookFilenameFrom(title, author, uploaded string) string {
 type Upload struct {
 	Source io.Reader
 	Size   int64
+	// SHA256 is the hex digest of exactly the bytes Source will produce. It
+	// is what lets a retried upload recognise the file its first attempt
+	// already wrote, at a moment when the catalog holds no row for it yet.
+	SHA256 string
+	// Kind is what the validator accepted. A bundle is written with the
+	// extension a scan looks for, whatever the request called it.
+	Kind PublicationKind
 	// Base is the filename to build from, for a plain folder.
 	Base string
 	// Meta is the publication's declared metadata, for a Calibre folder.
@@ -210,6 +201,11 @@ func NewIngester(rec *Reconciler) *Ingester { return &Ingester{rec: rec} }
 func (i *Ingester) Ingest(
 	ctx context.Context, folder store.Folder, up Upload,
 ) (string, error) {
+	// Before the folder decides how it writes: a Calibre library writes
+	// through its own path, so a refusal kept inside Place never ran.
+	if err := refuseBundleInCalibre(folder, up); err != nil {
+		return "", err
+	}
 	place := Place
 	if folder.Kind == store.FolderCalibre {
 		place = placeCalibre

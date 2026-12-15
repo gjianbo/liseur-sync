@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/chmouel/liseur-sync/internal/epub"
+	"github.com/chmouel/liseur-sync/internal/gitbook"
 	"github.com/chmouel/liseur-sync/internal/metadata"
 	"github.com/chmouel/liseur-sync/internal/store"
 	"github.com/chmouel/liseur-sync/internal/workident"
@@ -42,6 +43,10 @@ type Reconciler struct {
 	catalog Catalog
 	limits  ScanLimits
 	epub    epub.Limits
+	// bundles bounds Markdown bundle validation. Its zero value is not a
+	// usable limit set, and bundleLimits falls back to the package default
+	// so a caller that predates bundles keeps working.
+	bundles gitbook.Limits
 	log     *slog.Logger
 	now     func() time.Time
 }
@@ -113,11 +118,11 @@ func (r *Reconciler) reconcilePlain(
 			// The observation is still recorded, because being seen is
 			// what keeps a book out of the missing list.
 			observed = append(observed,
-				seenAsBefore(prior, file, r.fingerprintIfMissing(folder.RootPath, prior, file)))
+				seenAsBefore(prior, file, r.fingerprintIfMissingFor(folder.RootPath, prior, file)))
 			continue
 		}
 		shelved, inSeries := series[file.RelativePath]
-		obs, err := r.readBook(ctx, folder.RootPath, file, inSeries)
+		obs, isBook, err := r.readObservedBook(ctx, folder.RootPath, file, inSeries)
 		if err != nil {
 			// One unreadable or unparseable file is not a reason to
 			// forget the rest of the folder — but it does mean this pass
@@ -126,6 +131,14 @@ func (r *Reconciler) reconcilePlain(
 			r.log.Warn("skipping unreadable book",
 				"folder", folder.ID, "path", file.RelativePath, "error", err)
 			complete = false
+			continue
+		}
+		if !isBook {
+			// An archive that is not a bundle was read completely and is
+			// simply not a publication, like the notes.txt beside it: it
+			// neither holds the pass back nor makes it incomplete, and it
+			// is counted where the sweep counts the other non-books.
+			report.Skipped++
 			continue
 		}
 		// Rule 4: bytes that changed at a path are a different book, not

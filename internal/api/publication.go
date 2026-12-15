@@ -45,6 +45,15 @@ func (s *Server) HandlePublication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
+	if isBundleMediaType(book.MediaType) {
+		// The browser reader is Readium over an EPUB manifest. A Markdown
+		// bundle is not one, and parsing it here would fail with a message
+		// about a broken book rather than about a format this route does
+		// not serve.
+		writeError(w, http.StatusUnsupportedMediaType,
+			"a Markdown book cannot be opened by the browser reader")
+		return
+	}
 	idx, err := s.publicationIndex(r.Context(), book.ContentSHA256, file, size)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "invalid or unsupported EPUB")

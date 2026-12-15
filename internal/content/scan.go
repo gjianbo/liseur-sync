@@ -222,7 +222,7 @@ func scanDirectory(
 				return err
 			}
 		case info.Mode().IsRegular():
-			if isPublicationName(name) {
+			if isPublicationName(name) || isBundleName(name) {
 				if len(report.Files)+len(report.Audiobooks) >= limits.MaxFiles {
 					report.Complete = false
 					return nil
