@@ -315,16 +315,36 @@ func (r *Reconciler) fingerprintIfMissingFor(
 	}
 	// A bundle the pass found under another name never gets a fingerprint —
 	// readObservedBook gives it none — so the exclusion has to follow the
-	// bytes and not the name, or every pass would open it to compute the one
-	// value that must not exist for it. The read is four bytes and only
-	// happens for a file the catalog has no fingerprint for.
-	if prior.PartialMD5 == "" {
-		archive, err := looksLikeArchiveAt(rootPath, file.RelativePath)
-		if err == nil && archive {
-			return ""
-		}
+	// bytes and not the name. A ZIP header alone is not the answer: an EPUB
+	// is a ZIP too, and treating every archive as a bundle kept an
+	// un-fingerprinted EPUB from ever getting its KOReader fingerprint. Only
+	// a file the bundle validator accepts is a bundle. The validation runs
+	// only for a file the catalog has no fingerprint for.
+	if prior.PartialMD5 == "" && r.isBundleAt(rootPath, file.RelativePath) {
+		return ""
 	}
 	return r.fingerprintIfMissing(rootPath, prior, file)
+}
+
+// isBundleAt reports whether a file's bytes are a Markdown bundle. It asks
+// the validator rather than a ZIP header: an EPUB is a ZIP too.
+func (r *Reconciler) isBundleAt(rootPath, relativePath string) bool {
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	opened, err := root.OpenFile(relativePath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return false
+	}
+	defer opened.Close()
+	info, err := opened.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	_, err = gitbook.Validate(context.Background(), opened, info.Size(), r.bundleLimits())
+	return err == nil
 }
 
 // bundleFilename is the name a bundle is catalogued under when the pass found

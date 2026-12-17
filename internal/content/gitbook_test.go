@@ -426,3 +426,37 @@ func TestIngestRefusesABundleInACalibreFolder(t *testing.T) {
 		t.Fatalf("Ingest = %v, want ErrBundleNotInCalibre", err)
 	}
 }
+
+// TestFingerprintBackfillDoesNotMistakeAnEPUBForABundle is the other side of
+// the bundle exclusion: a ZIP header alone is not a bundle. Every EPUB is a
+// ZIP, and a fingerprint backfill that stops at the magic bytes leaves an
+// un-fingerprinted EPUB without the KOReader name it is owed.
+func TestFingerprintBackfillDoesNotMistakeAnEPUBForABundle(t *testing.T) {
+	root := t.TempDir()
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	file, _ := writer.Create("mimetype")
+	_, _ = file.Write([]byte("application/epub+zip"))
+	_ = writer.Close()
+	body := buffer.Bytes()
+	if err := os.WriteFile(filepath.Join(root, "one.epub"), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reconciler := &Reconciler{}
+	got := reconciler.fingerprintIfMissingFor(root,
+		store.KnownBook{RelativePath: "one.epub"},
+		ScannedFile{RelativePath: "one.epub", SizeBytes: int64(len(body))})
+	if got == "" {
+		t.Fatal("an un-fingerprinted EPUB was mistaken for a bundle and got no fingerprint")
+	}
+
+	bundle := bundleBytes(t, "Harness Engineering", "Ada Lovelace")
+	if err := os.WriteFile(filepath.Join(root, "harness.zip"), bundle, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := reconciler.fingerprintIfMissingFor(root,
+		store.KnownBook{RelativePath: "harness.zip"},
+		ScannedFile{RelativePath: "harness.zip", SizeBytes: int64(len(bundle))}); got != "" {
+		t.Fatalf("a bundle got a fingerprint: %q", got)
+	}
+}

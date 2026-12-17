@@ -351,7 +351,7 @@ templ bookBody(prefix string, lang Lang, csrf string, b BookView) {
 						hx-get={ prefix + "books/" + b.ID + "/series" }
 						hx-target="#series-assign"
 						hx-swap="outerHTML"
-					> { lang.T("Change this book's series") }</a>
+					>{ lang.T("Change this book's series") }</a>
 				</p>
 			</div>
 		}

@@ -58,7 +58,7 @@ func TestBookPageNamesTheSeriesWithoutOpeningTheEditor(t *testing.T) {
 	}
 	// The editor is still a click away rather than rendered into every
 	// book page.
-	if !strings.Contains(card, "Change this book's series") {
+	if !strings.Contains(card, "Change this book&#39;s series") {
 		t.Errorf("the card no longer offers the editor:\n%s", card)
 	}
 }
@@ -210,7 +210,7 @@ func TestBookPageDoesNotClaimNoSeriesWhenItCouldNotLook(t *testing.T) {
 	if strings.Contains(card, "This book is in no series.") {
 		t.Errorf("a failed read told the reader the book is in no series:\n%s", card)
 	}
-	if !strings.Contains(card, "Change this book's series") {
+	if !strings.Contains(card, "Change this book&#39;s series") {
 		t.Errorf("the card stopped offering the editor:\n%s", card)
 	}
 }
