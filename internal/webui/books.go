@@ -14,10 +14,13 @@ package webui
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/chmouel/liseur-sync/internal/insights"
+	"github.com/chmouel/liseur-sync/internal/reading"
 	"github.com/chmouel/liseur-sync/internal/store"
 )
 
@@ -52,9 +55,9 @@ func isHTMXRequest(r *http.Request) bool {
 // listBooksPage returns one page of a folder's books and the cursor for
 // the next, or "" when this is the last one. dir picks the direction:
 // sortDirAsc pages oldest first, anything else (the default) newest
-// first. audioOnly keeps the books with an audiobook to play.
+// first. The filter can restrict the catalog to audiobooks or transcripts.
 func (s *Server) listBooksPage(
-	r *http.Request, userID, folderID, dir string, audioOnly bool,
+	r *http.Request, userID, folderID, dir, filter string, includeShelf bool,
 ) ([]store.CatalogBook, string, error) {
 	after, err := decodeBooksCursor(r.URL.Query().Get("cursor"))
 	if err != nil {
@@ -67,7 +70,14 @@ func (s *Server) listBooksPage(
 	if dir == sortDirAsc {
 		list = s.St.ListCatalogBooks
 	}
-	if audioOnly {
+	switch filter {
+	case filterTranscribed:
+		list = func(
+			ctx context.Context, viewerID, folderID string, cursor *store.CatalogBookCursor, limit int,
+		) ([]store.CatalogBook, error) {
+			return s.St.ListTranscribedCatalogBooks(ctx, viewerID, folderID, cursor, limit, dir == sortDirAsc, includeShelf)
+		}
+	case filterAudio:
 		list = func(
 			ctx context.Context, viewerID, folderID string, cursor *store.CatalogBookCursor, limit int,
 		) ([]store.CatalogBook, error) {
@@ -136,7 +146,7 @@ func (s *Server) bookView(r *http.Request, u *store.User, bookID string) (BookVi
 	v := BookView{
 		ID: book.ID, Title: book.Title, Subtitle: book.Subtitle,
 		Description: book.Description, Publisher: book.Publisher,
-		Published: book.PublishedDate, FolderID: book.FolderID,
+		Published: publicationDate(book.PublishedDate), FolderID: book.FolderID,
 		Added:    book.CreatedAt.In(userLoc(u)).Format(dateFormat(langOf(r))),
 		Filename: book.OriginalFilename,
 		// A book whose file the last pass could not find stays in the
@@ -160,6 +170,7 @@ func (s *Server) bookView(r *http.Request, u *store.User, bookID string) (BookVi
 			v.Progression = &rd.Progression
 		}
 		v.Status = rd.Resolve()
+		v.Activity = s.bookActivity(r.Context(), u, langOf(r), link.WorkID, rd)
 	}
 	// Retiring a missing row is the one write this page offers, and
 	// only where it would stick: a Calibre folder's metadata.db is
@@ -179,18 +190,41 @@ func (s *Server) bookView(r *http.Request, u *store.User, bookID string) (BookVi
 		}
 		v.CanAddAudio = s.canAddAudiobook(r.Context(), book, folder)
 	}
-	v.Audio = s.bookAudio(r.Context(), u.ID, book)
+	v.Audio = s.bookAudio(r.Context(), u.ID, book, isAdmin(r))
+	v.Audiobookshelf = s.bookAudiobookshelfView(r.Context(), u, book)
 	v.Spotify = s.bookSpotifyView(r.Context(), u, book, v.Progression)
+	tab := r.URL.Query().Get("tab")
+	if tab == "" {
+		switch a := v.Audiobookshelf; {
+		case a != nil && (a.Generation.Running || a.Linked() && a.Item.Adjustment.Holding):
+			tab = "audiobookshelf"
+		case v.Audio != nil && v.Audio.CanMap && v.Audio.Generation.Running:
+			tab = "local"
+		case a != nil && a.ErrMsg != "":
+			tab = "audiobookshelf"
+		}
+	}
+	v.ActiveAudioTab = selectAudiobookTab(tab, v)
+	v.AudioOpen = tab != "" && v.ActiveAudioTab == tab
 	if rel, err := s.St.CatalogBookRelationsForBooks(
 		r.Context(), readerID(u), []string{book.ID},
 	); err == nil {
-		var authors []string
-		v.Authors, authors = contributorChips(rel.Contributors[book.ID])
-		v.Byline = langOf(r).byline(authors)
+		v.Contributors, v.Authors = contributorChips(rel.Contributors[book.ID])
+		authorNames := make([]string, len(v.Authors))
+		for i, a := range v.Authors {
+			authorNames[i] = a.Name
+		}
+		v.Byline = langOf(r).byline(authorNames)
+		var languages []string
+		for _, lang := range rel.Languages[book.ID] {
+			languages = append(languages, formatAudioLanguage(lang))
+		}
+		v.Language = strings.Join(languages, ", ")
 		for _, ser := range rel.Series[book.ID] {
-			v.Series = append(v.Series, ChipLink{
-				Name: ser.Name,
-				URL:  uiEntity("series", ser.SeriesID),
+			v.Series = append(v.Series, BookSeriesLine{
+				Position: formatSeriesPosition(ser.Position),
+				Name:     ser.Name,
+				URL:      uiEntity("series", ser.SeriesID),
 			})
 		}
 	}
@@ -217,16 +251,67 @@ func (s *Server) bookView(r *http.Request, u *store.User, bookID string) (BookVi
 	return v, true
 }
 
-// contributorChips returns the links and the names behind the byline.
-// The caller joins them, because a byline on a page is written in the
-// page's language and a Spotify search is not. The byline names authors
-// only when the file said who they are, and falls back to every
+func publicationDate(raw string) string {
+	for _, layout := range []string{time.RFC3339, time.DateOnly} {
+		if date, err := time.Parse(layout, raw); err == nil {
+			return date.Format("2 Jan 2006")
+		}
+	}
+	return raw
+}
+
+// Use the same sitting and pace rules as Insights, reading only this work.
+func (s *Server) bookActivity(ctx context.Context, u *store.User, l Lang, workID string, rd store.WorkReading) *WorkDetail {
+	sessions, err := s.St.CurrentSessionsForWork(ctx, u.ID, workID, math.MaxInt32)
+	if err != nil {
+		return nil
+	}
+	rollups, err := s.St.RollupsForWork(ctx, u.ID, workID)
+	if err != nil || len(sessions)+len(rollups) == 0 {
+		return nil
+	}
+	editions, err := s.St.EditionsBySHA(ctx, u.ID, store.EditionSHAsNeedingPages(sessions))
+	if err != nil {
+		return nil
+	}
+	snap := store.StatsSnapshot{Timezone: u.Timezone, Sessions: sessions, Rollups: rollups, Editions: editions}
+	if rd.HasPosition {
+		snap.Positions = map[string]store.Op{workID: {Progression: rd.Progression}}
+	}
+	stats, err := insights.Build(snap, insights.Window{}, time.Now())
+	if err != nil {
+		return nil
+	}
+	stat := stats.ByWork[workID]
+	if stat.LastReadAt == nil || stat.TotalActiveMinutes <= 0 {
+		return nil
+	}
+	d := &WorkDetail{
+		Duration: readingMinutes(l, stat.TotalActiveMinutes),
+		Sessions: stat.Sessions,
+		LastRead: stat.LastReadAt.In(userLoc(u)).Format(dateFormat(l)),
+	}
+	if seconds := stat.ETASeconds; seconds != nil && rd.Resolve() == reading.StatusReading {
+		d.ETAHuman = readingDuration(l, asDuration(*seconds, time.Second))
+	}
+	return d
+}
+
+func chipNames(chips []ChipLink) string {
+	names := make([]string, len(chips))
+	for i, chip := range chips {
+		names[i] = chip.Name
+	}
+	return strings.Join(names, ", ")
+}
+
+// contributorChips returns the links and the byline. The byline names
+// authors only when the file said who they are, and falls back to every
 // contributor when it did not: a book credited solely to a translator
 // should still say so rather than say nothing.
-func contributorChips(rows []store.BookContributor) ([]ChipLink, []string) {
+func contributorChips(rows []store.BookContributor) ([]ChipLink, []ChipLink) {
 	chips := make([]ChipLink, 0, len(rows))
-	var authors []string
-	var everyone []string
+	var authors []ChipLink
 	seenContributors := make(map[string]struct{}, len(rows))
 	seenAuthors := make(map[string]struct{}, len(rows))
 	for _, c := range rows {
@@ -234,12 +319,9 @@ func contributorChips(rows []store.BookContributor) ([]ChipLink, []string) {
 		if key == "" {
 			key = c.Name
 		}
+		chip := ChipLink{Name: c.Name, URL: uiEntity("contributors", c.ContributorID)}
 		if _, seen := seenContributors[key]; !seen {
-			chips = append(chips, ChipLink{
-				Name: c.Name,
-				URL:  uiEntity("contributors", c.ContributorID),
-			})
-			everyone = append(everyone, c.Name)
+			chips = append(chips, chip)
 			seenContributors[key] = struct{}{}
 		}
 		if c.Role != "" && !strings.EqualFold(c.Role, store.ContributorRoleAuthor) &&
@@ -250,10 +332,10 @@ func contributorChips(rows []store.BookContributor) ([]ChipLink, []string) {
 			continue
 		}
 		seenAuthors[key] = struct{}{}
-		authors = append(authors, c.Name)
+		authors = append(authors, chip)
 	}
 	if len(authors) == 0 {
-		authors = everyone
+		authors = chips
 	}
 	return chips, authors
 }
@@ -308,4 +390,48 @@ func bookReadable(b store.CatalogBook) bool {
 // knows how to unpack.
 func isEPUB(mediaType string) bool {
 	return strings.HasPrefix(mediaType, "application/epub")
+}
+
+func (b BookView) hasAudiobookSection() bool {
+	return b.Audiobookshelf != nil || b.Audio != nil || b.CanAddAudio || b.Spotify != nil
+}
+
+// selectAudiobookTab picks the active tab in the Audiobook section:
+// explicit query override first, then the first linked provider, then
+// the first available provider.
+func selectAudiobookTab(requested string, b BookView) string {
+	hasLocal := b.Audio != nil || b.CanAddAudio
+	switch requested {
+	case "audiobookshelf":
+		if b.Audiobookshelf != nil {
+			return "audiobookshelf"
+		}
+	case "local":
+		if hasLocal {
+			return "local"
+		}
+	case "spotify":
+		if b.Spotify != nil {
+			return "spotify"
+		}
+	}
+	if b.Audiobookshelf != nil && b.Audiobookshelf.Linked() {
+		return "audiobookshelf"
+	}
+	if b.Audio != nil {
+		return "local"
+	}
+	if b.Spotify != nil && b.Spotify.Link != nil {
+		return "spotify"
+	}
+	if b.Audiobookshelf != nil {
+		return "audiobookshelf"
+	}
+	if hasLocal {
+		return "local"
+	}
+	if b.Spotify != nil {
+		return "spotify"
+	}
+	return ""
 }

@@ -27,6 +27,7 @@ func Run(t *testing.T, open OpenFunc) {
 	t.Run("Evaluations", func(t *testing.T) { testEvaluations(t, open) })
 	t.Run("WorkSummaryByID", func(t *testing.T) { testWorkSummaryByID(t, open) })
 	t.Run("WorkMetadata", func(t *testing.T) { testWorkMetadata(t, open) })
+	t.Run("CatalogMetadataBatch", func(t *testing.T) { testCatalogMetadataBatch(t, open) })
 	t.Run("WorkCover", func(t *testing.T) { testWorkCover(t, open) })
 	t.Run("WorkMetadataFollowsWorks", func(t *testing.T) {
 		testWorkMetadataFollowsWorks(t, open)
@@ -65,6 +66,7 @@ func Run(t *testing.T, open OpenFunc) {
 	})
 	t.Run("AudiobookLinks", func(t *testing.T) { testAudiobookLinks(t, open) })
 	t.Run("AudiobookLinksFollowWorks", func(t *testing.T) { testAudiobookLinksFollowWorks(t, open) })
+	t.Run("ReplaceAudiobookLink", func(t *testing.T) { testReplaceAudiobookLink(t, open) })
 	t.Run("AudiobookLinkDoesNotKeepAWork", func(t *testing.T) { testAudiobookLinkDoesNotKeepAWork(t, open) })
 	t.Run("AudiobookSessionRevisions", func(t *testing.T) { testAudiobookSessionRevisions(t, open) })
 	t.Run("CatalogAudiobooksReconcileAndGrants", func(t *testing.T) {

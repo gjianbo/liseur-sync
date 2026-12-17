@@ -109,6 +109,7 @@ func (m *spotifyMemStore) getPreview(key string) (spotifyCachedPreview, bool) {
 
 // BookSpotifyView holds the state rendered inside the book page's Spotify card.
 type BookSpotifyView struct {
+	HasCover      bool
 	Status        spotify.Status
 	Align         bool
 	Fallback      *spotify.Place
@@ -241,6 +242,7 @@ func (s *Server) bookSpotifyView(ctx context.Context, u *store.User, book store.
 		return nil
 	}
 	v := &BookSpotifyView{
+		HasCover:    book.CoverSHA256 != "",
 		BookID:      book.ID,
 		CanRead:     bookReadable(book),
 		Connected:   connected,
@@ -260,11 +262,7 @@ func (s *Server) bookSpotifyView(ctx context.Context, u *store.User, book store.
 }
 
 func spotifySearchTrigger(v BookSpotifyView) string {
-	triggers := "submit, input changed delay:650ms from:find input[type=search]"
-	if !v.Searched && v.ErrMsg == "" && v.SearchQuery != "" {
-		return triggers + ", intersect once"
-	}
-	return triggers
+	return "submit"
 }
 
 func (s *Server) handleSpotifyConnect(
@@ -736,6 +734,8 @@ func (s *Server) renderBookSpotifyCard(
 		return
 	}
 	page.Spotify = &v
+	page.AudioOpen = true
+	page.ActiveAudioTab = "spotify"
 	bookPage(relPrefix(r.URL.Path), uiCtx(r, u), csrfFor(a), page).Render(r.Context(), w)
 }
 
@@ -778,10 +778,9 @@ func (s *Server) currentBookProgression(ctx context.Context, u *store.User, book
 func (s *Server) defaultSpotifyQuery(ctx context.Context, u *store.User, book store.CatalogBook) string {
 	query := strings.TrimSpace(book.Title)
 	if rel, err := s.St.CatalogBookRelationsForBooks(ctx, readerID(u), []string{book.ID}); err == nil {
-		_, names := contributorChips(rel.Contributors[book.ID])
-		// A search query is not prose: it goes to Spotify as-is, so the
-		// separator stays the plain comma whatever the UI language is.
-		if byline := strings.Join(names, ", "); byline != "" {
+		_, authors := contributorChips(rel.Contributors[book.ID])
+		byline := chipNames(authors)
+		if byline != "" {
 			query = strings.TrimSpace(query + " " + byline)
 		}
 	}

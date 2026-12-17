@@ -36,6 +36,7 @@ func staticContent() fs.FS {
 
 // Server is the web UI handler set.
 type Server struct {
+	jobs            *transcriptionJobs
 	Audiobookshelf  Audiobookshelf
 	AudiobookRunner *audiobookshelf.Runner
 	St              store.Store
@@ -333,6 +334,9 @@ func (s *Server) Mount(mux *http.ServeMux, secure func(http.Handler) http.Handle
 	mux.Handle("GET /ui/works/{id}", sec(s.requireAuth(s.handleWork)))
 	mux.Handle("GET /ui/books/{id}", sec(s.requireAuth(s.handleBook)))
 	mux.Handle("GET /ui/books/{id}/download", sec(s.requireAuth(s.handleBookDownload)))
+	mux.Handle("POST /ui/books/{id}/audiobookshelf/search", sec(s.requireAuth(s.handleBookAudiobookshelfSearch)))
+	mux.Handle("POST /ui/books/{id}/audiobookshelf/link", sec(s.requireAuth(s.handleBookAudiobookshelfLink)))
+	mux.Handle("POST /ui/books/{id}/audiobookshelf/action", sec(s.requireAuth(s.handleBookAudiobookshelfAction)))
 	mux.Handle("GET /ui/books/{id}/audio", sec(s.requireAuth(s.handleBookAudio)))
 	mux.Handle("HEAD /ui/books/{id}/audio", sec(s.requireAuth(s.handleBookAudio)))
 	mux.Handle("GET /ui/books/{id}/cover", sec(s.requireAuth(s.handleBookCover)))
@@ -384,6 +388,11 @@ func (s *Server) Mount(mux *http.ServeMux, secure func(http.Handler) http.Handle
 	mux.Handle("POST /ui/books/{id}/spotify/preview", sec(s.requireAuth(s.handleBookSpotifyPreview)))
 	mux.Handle("POST /ui/books/{id}/spotify/apply", sec(s.requireAuth(s.handleBookSpotifyApply)))
 	mux.Handle("POST /ui/books/{id}/reading-status", sec(s.requireAuth(s.handleBookReadingStatus)))
+	mux.Handle("POST /ui/books/{id}/generate", sec(s.requireAuth(s.handleGenerate)))
+	mux.Handle("GET /ui/books/{id}/generate", sec(s.requireAuth(s.handleGenerationStatus)))
+	mux.Handle("GET /ui/books/{id}/recordings", sec(s.requireAuth(s.handleRecordingBrowser)))
+	mux.Handle("POST /ui/admin/transcribe", sec(s.requireAdminAction("transcribe.save", s.handleSaveTranscribe)))
+	mux.Handle("POST /ui/books/{id}/transcript", sec(s.requireAuth(s.handleTranscript)))
 	mux.Handle("POST /ui/books/{id}/audiobook", sec(s.requireAuth(s.handleBookAudiobookUpload)))
 	// Deleting (ADR-0024). A work is the reader's own, so it is
 	// requireAuth and the store checks whose it is; a catalog row is
@@ -419,8 +428,6 @@ func (s *Server) Mount(mux *http.ServeMux, secure func(http.Handler) http.Handle
 	mux.Handle("POST /ui/admin/mirror/delete", sec(s.requireAdminAction("mirror.delete", s.handleDeleteMirror)))
 	mux.Handle("POST /ui/admin/audiobookshelf",
 		sec(s.requireAdminAction("audiobookshelf.save", s.handleSaveAudiobookshelf)))
-	mux.Handle("POST /ui/admin/speech-to-text",
-		sec(s.requireAdminAction("speech_to_text.save", s.handleSaveSpeechToText)))
 	mux.Handle("POST /ui/admin/spotify",
 		sec(s.requireAdminAction("spotify.save", s.handleSaveSpotifyAdmin)))
 	mux.Handle("POST /ui/settings/password", sec(s.requireAuth(s.handleChangePassword)))

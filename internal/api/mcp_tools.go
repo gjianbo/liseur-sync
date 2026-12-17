@@ -24,14 +24,18 @@ import (
 // mcpService holds what the assistant tools share (ADR-0069). Every
 // tool reads through the store with the token's own user ID, so folder
 // grants and per-user isolation are the same checks the native API
-// makes. No tool writes, and no tool output carries a file path, a
+// makes. No tool output carries a file path, a
 // download URL or a credential.
 type mcpService struct {
-	s       *Server
-	texts   *BookTextCache
-	budget  *textBudget
-	perCall int
-	now     func() time.Time
+	s         *Server
+	texts     *BookTextCache
+	undo      undoHistory
+	online    *http.Client
+	lookups   *auth.RateLimiter
+	downloads *auth.RateLimiter
+	budget    *textBudget
+	perCall   int
+	now       func() time.Time
 }
 
 func (s *Server) newMCPService() *mcpService {
@@ -40,11 +44,14 @@ func (s *Server) newMCPService() *mcpService {
 		texts = NewBookTextCache(0)
 	}
 	return &mcpService{
-		s:       s,
-		texts:   texts,
-		budget:  newTextBudget(s.Cfg.MCP.TextBytesPerHour),
-		perCall: s.Cfg.MCP.TextBytesPerCall,
-		now:     time.Now,
+		s:         s,
+		texts:     texts,
+		online:    publicBookClient(),
+		lookups:   auth.NewRateLimiter(1, time.Second),
+		downloads: auth.NewRateLimiter(20, time.Minute),
+		budget:    newTextBudget(s.Cfg.MCP.TextBytesPerHour),
+		perCall:   s.Cfg.MCP.TextBytesPerCall,
+		now:       time.Now,
 	}
 }
 
@@ -142,7 +149,7 @@ func (m *mcpService) tools() []mcp.Tool {
 	tools := []mcp.Tool{
 		{
 			Name: "search_library", Title: "Search the library", Scope: oauth.ScopeLibrary,
-			Description: "Find books in the reader's library by title, author, series or subject. Returns book IDs for the other tools.",
+			Description: "Find books by catalog title, author, series or subject. For private edits use list_library with query. Returns book IDs for the other tools.",
 			InputSchema: objectSchema(map[string]any{
 				"query": strProp("Words to look for.", 200),
 				"limit": intProp("Most books to return (default 10).", 1, 50),
@@ -235,6 +242,13 @@ func (m *mcpService) tools() []mcp.Tool {
 			Call: m.listVocabulary,
 		},
 	}
+	tools = append(tools, m.libraryTools()...)
+	tools = append(tools, m.seriesTool(false), m.seriesTool(true), m.metadataTool(), m.vocabularyTool())
+	tools = append(tools, m.coverTools()...)
+	tools = append(tools, m.readingTools()...)
+	if m.s.Audiobookshelf != nil && m.s.Audiobookshelf.Cfg.Enabled {
+		tools = append(tools, m.audioTools()...)
+	}
 	return append(tools, m.textTools()...)
 }
 
@@ -252,8 +266,11 @@ func mcpErr(err error, what string) error {
 
 // mcpBook is the book shape assistants see: what the book is, never
 // where it lives or how to fetch it.
-func mcpBook(b store.CatalogBook, rel store.CatalogBookRelations) map[string]any {
-	out := map[string]any{"book_id": b.ID, "title": b.Title}
+func mcpBook(b store.CatalogBook, rel libraryRelations) map[string]any {
+	out := map[string]any{"book_id": b.ID, "folder_id": b.FolderID, "title": b.Title, "media_type": b.MediaType, "format": bookFormat(b)}
+	if isbn := bookISBN(rel.Identifiers[b.ID]); isbn != "" {
+		out["isbn"] = isbn
+	}
 	for k, v := range map[string]string{
 		"subtitle": b.Subtitle, "publisher": b.Publisher, "published_date": b.PublishedDate,
 	} {
@@ -271,7 +288,7 @@ func mcpBook(b store.CatalogBook, rel store.CatalogBookRelations) map[string]any
 	out["contributors"] = contributors
 	series := []map[string]any{}
 	for _, s := range rel.Series[b.ID] {
-		entry := map[string]any{"series_id": s.SeriesID, "name": s.Name}
+		entry := map[string]any{"series_id": s.SeriesID, "name": s.Name, "source": s.Source}
 		if s.Position != nil {
 			entry["position"] = *s.Position
 		}
@@ -287,15 +304,16 @@ func mcpBook(b store.CatalogBook, rel store.CatalogBookRelations) map[string]any
 	if b.Status != store.BookActive {
 		out["available"] = false
 	}
+	for _, field := range []string{"genres", "collections"} {
+		if names := metadataList(rel.personal[b.ID][field]); len(names) > 0 {
+			out[field] = names
+		}
+	}
 	return out
 }
 
 func (m *mcpService) books(ctx context.Context, userID string, list []store.CatalogBook) ([]map[string]any, error) {
-	ids := make([]string, len(list))
-	for i, b := range list {
-		ids[i] = b.ID
-	}
-	rel, err := m.s.St.CatalogBookRelationsForBooks(ctx, userID, ids)
+	rel, err := m.libraryRelations(ctx, userID, list)
 	if err != nil {
 		return nil, err
 	}
@@ -543,6 +561,16 @@ func (m *mcpService) getReadingStatus(ctx context.Context, raw json.RawMessage) 
 			return nil, err
 		}
 		out := m.workEntry(ctx, userID, summary, readings[w.ID])
+		a, _ := oauth.AccessFrom(ctx)
+		if oauth.HasScope(a, oauth.ScopeReadingWrite) {
+			fields, err := m.s.St.ReadEvaluation(ctx, userID, w.ID)
+			if err != nil {
+				return nil, err
+			}
+			for _, f := range fields {
+				out[f.Field] = json.RawMessage(f.Value)
+			}
+		}
 		furthest := 0.0
 		for _, o := range snap.Furthest {
 			furthest = max(furthest, o.Progression)
@@ -664,7 +692,7 @@ func (m *mcpService) listAnnotations(ctx context.Context, raw json.RawMessage) (
 	out := []map[string]any{}
 	for i := skip; i < len(list) && len(out) < limit; i++ {
 		a := list[i]
-		entry := map[string]any{"annotation_id": a.ID, "kind": string(a.Kind), "updated_at": rfc3339(a.UpdatedAt)}
+		entry := map[string]any{"annotation_id": a.ID, "revision": a.Rev, "kind": string(a.Kind), "updated_at": rfc3339(a.UpdatedAt)}
 		if a.Excerpt != "" {
 			entry["excerpt"] = clip(a.Excerpt, 2000)
 		}
@@ -888,7 +916,7 @@ func (m *mcpService) listVocabulary(ctx context.Context, raw json.RawMessage) (a
 			if w.Deleted() || (in.Language != "" && !strings.EqualFold(w.Language, in.Language)) {
 				continue
 			}
-			entry := map[string]any{"word": w.Word, "language": w.Language, "added_at": rfc3339(w.AddedAt)}
+			entry := map[string]any{"word": w.Word, "language": w.Language, "normalized": w.Normalized, "revision": w.Rev, "generation": w.Generation, "added_at": rfc3339(w.AddedAt)}
 			if w.Definition != nil && *w.Definition != "" {
 				entry["definition"] = clip(*w.Definition, 2000)
 			}

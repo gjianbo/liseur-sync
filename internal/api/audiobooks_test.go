@@ -3,6 +3,7 @@ package api
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -14,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,7 +24,7 @@ import (
 	"github.com/chmouel/liseur-sync/internal/content"
 	"github.com/chmouel/liseur-sync/internal/epub"
 	"github.com/chmouel/liseur-sync/internal/store"
-	"github.com/chmouel/liseur-sync/internal/store/sqlite"
+	"github.com/chmouel/liseur-sync/internal/store/sqlitetest"
 )
 
 func buildTestAudioEPUB(t *testing.T, title, author, ch1XHTML, ch2XHTML string) []byte {
@@ -176,24 +176,7 @@ func buildSliceableTestM4B(title, author string) []byte {
 
 func TestAudiobookEndpointsGrantsStreamingSTTAndSessions(t *testing.T) {
 	ctx := t.Context()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	if err := st.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	// Set up mock Whisper STT server.
-	var sttTranscript string
-	var sttCalls atomic.Int32
-	sttServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sttCalls.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"text": sttTranscript})
-	}))
-	defer sttServer.Close()
+	st := sqlitetest.New(t)
 
 	booksDir := t.TempDir()
 	audioDir := t.TempDir()
@@ -262,8 +245,6 @@ func TestAudiobookEndpointsGrantsStreamingSTTAndSessions(t *testing.T) {
 	cfg := config.Default()
 	cfg.InsecureHTTP = true
 	cfg.ReaderOrigin = "http://reader.example.test"
-	cfg.SpeechToText.URL = sttServer.URL
-	cfg.SpeechToText.Model = "whisper-large-v3-turbo"
 
 	authSvc := auth.NewService(st)
 	srv := &Server{
@@ -274,8 +255,6 @@ func TestAudiobookEndpointsGrantsStreamingSTTAndSessions(t *testing.T) {
 		LoginLimiter: auth.NewRateLimiter(100, time.Minute),
 		OPDSLimiter:  auth.NewRateLimiter(100, time.Minute),
 	}
-	// Disable STT cooldown in test so consecutive locate calls can be tested deterministically.
-	srv.audioState().cooldown = 0
 
 	ts := httptest.NewServer(CORS(cfg, srv.Routes()))
 	defer ts.Close()
@@ -304,8 +283,8 @@ func TestAudiobookEndpointsGrantsStreamingSTTAndSessions(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("audio/info: %d %v", code, infoOut)
 	}
-	if infoOut["stt_enabled"] != true {
-		t.Fatalf("expected stt_enabled=true, got %v", infoOut)
+	if _, ok := infoOut["stt_enabled"]; ok {
+		t.Fatalf("audio info still advertises speech-to-text: %v", infoOut)
 	}
 
 	// 3. Mint stream ticket & test HTTP Range (206 Partial Content), Strong ETag, If-Range, and CORS.
@@ -375,23 +354,17 @@ func TestAudiobookEndpointsGrantsStreamingSTTAndSessions(t *testing.T) {
 		t.Fatalf("expected 206 on matching strong If-Range, got %d", ifRangeResp.StatusCode)
 	}
 
-	// 4. Stateless STT on [t - 10s, t] locks onto spoken sentence and rejects ambiguous repeats.
-	sttTranscript = "the travelers reached the ancient bridge where the emerald river curved"
+	// 4. audio_time -> locator interpolation, and back.
 	code, locOut := post(t, ts.URL+"/v1/books/"+bookID+"/audio/locate", aliceSecret, map[string]any{
 		"audio_time": 25.0,
-		"refine_stt": true,
 	})
 	if code != http.StatusOK {
 		t.Fatalf("locate audio_to_book: %d %v", code, locOut)
 	}
-	if locOut["stt_matched"] != true {
-		t.Fatalf("expected stt_matched=true, got %+v", locOut)
+	if locOut["direction"] != "audio_to_book" {
+		t.Fatalf("wrong direction: %+v", locOut)
 	}
 	locMap, _ := locOut["locator"].(map[string]any)
-	textMap, _ := locMap["text"].(map[string]any)
-	if !strings.Contains(fmt.Sprint(textMap["highlight"]), "ancient bridge") {
-		t.Fatalf("expected highlight to contain matched phrase, got %+v", textMap)
-	}
 
 	// Book -> Audio translation using locator.
 	code, revOut := post(t, ts.URL+"/v1/books/"+bookID+"/audio/locate", aliceSecret, map[string]any{
@@ -468,101 +441,6 @@ func TestAudiobookEndpointsGrantsStreamingSTTAndSessions(t *testing.T) {
 						math.Abs(reversed["progression"].(float64)-tc.wantTotal) > 1e-9 {
 						t.Fatalf("round trip changed position: %d %v", code, reversed)
 					}
-				}
-			})
-		}
-
-		mapping := audiomap.Mapping{
-			Segments:  []audiomap.Segment{{AudioStart: 0, AudioEnd: 120, BookStart: 0.1, BookEnd: 0.5, Href: "OEBPS/ch1.xhtml"}},
-			Resources: []audiomap.Resource{{Href: "OEBPS/ch1.xhtml", Start: 0, End: 0.5}},
-		}
-		changed := link
-		changed.MappingJSON, err = json.Marshal(mapping)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := st.UpsertBookAudiobook(ctx, changed, now); err != nil {
-			t.Fatal(err)
-		}
-		frac, _, _, _, _, _, matched := audiomap.MatchTranscriptDetailInXHTML([]byte(ch1XHTML), sttTranscript)
-		if !matched {
-			t.Fatal("transcript fixture did not match")
-		}
-		code, refined := post(t, ts.URL+"/v1/books/"+bookID+"/audio/locate", aliceSecret,
-			map[string]any{"audio_time": 90, "refine_stt": true})
-		if code != http.StatusOK || refined["stt_matched"] != true {
-			t.Fatalf("STT locate: %d %v", code, refined)
-		}
-		if math.Abs(refined["progression"].(float64)-frac*0.5) > 1e-9 {
-			t.Fatalf("STT used segment coordinates instead of resource coordinates: %v", refined)
-		}
-		locations := refined["locator"].(map[string]any)["locations"].(map[string]any)
-		if math.Abs(locations["progression"].(float64)-frac) > 1e-9 {
-			t.Fatalf("wrong STT resource progression: %v", locations)
-		}
-	})
-
-	t.Run("early STT never transcribes future audio", func(t *testing.T) {
-		before := sttCalls.Load()
-		for _, at := range []float64{0, 0.5, 60, 60.5} {
-			code, out := post(t, ts.URL+"/v1/books/"+bookID+"/audio/locate", aliceSecret,
-				map[string]any{"audio_time": at, "refine_stt": true})
-			if code != http.StatusOK || out["stt_matched"] != false {
-				t.Fatalf("early locate: %d %v", code, out)
-			}
-		}
-		if sttCalls.Load() != before {
-			t.Fatal("early refinement called STT with speech ahead of the playhead")
-		}
-	})
-
-	t.Run("STT requires readable EPUB text", func(t *testing.T) {
-		link, ab, err := st.BookAudiobookByBookID(ctx, u1.ID, bookID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var mapping audiomap.Mapping
-		if err := json.Unmarshal(link.MappingJSON, &mapping); err != nil {
-			t.Fatal(err)
-		}
-		for _, tc := range []struct {
-			name    string
-			href    string
-			chapter string
-			missing bool
-			wantSTT bool
-		}{
-			{name: "missing file", href: "OEBPS/ch1.xhtml", missing: true},
-			{name: "missing resource", href: "OEBPS/missing.xhtml", chapter: ch1XHTML},
-			{name: "empty resource", href: "OEBPS/ch1.xhtml"},
-			{name: "empty text", href: "OEBPS/ch1.xhtml", chapter: `<html><head><title>Chapter</title></head><body> </body></html>`},
-			{name: "readable text", href: "OEBPS/ch1.xhtml", chapter: ch1XHTML, wantSTT: true},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				book := books[0]
-				book.RelativePath = tc.name + ".epub"
-				if !tc.missing {
-					path := filepath.Join(booksDir, book.RelativePath)
-					data := buildTestAudioEPUB(t, book.Title, "Christopher Ruocchio", tc.chapter, ch2XHTML)
-					if err := os.WriteFile(path, data, 0o644); err != nil {
-						t.Fatal(err)
-					}
-					info, err := os.Stat(path)
-					if err != nil {
-						t.Fatal(err)
-					}
-					book.SizeBytes, book.MTime = info.Size(), info.ModTime()
-				}
-				before := sttCalls.Load()
-				_, _, _, _, _, _, matched := srv.refineAudioTimeWithSTT(
-					ctx, u1.ID, book, ab, mapping, mapping.Segments[0], tc.href, 25,
-				)
-				wantCalls := int32(0)
-				if tc.wantSTT {
-					wantCalls = 1
-				}
-				if calls := sttCalls.Load() - before; calls != wantCalls || matched != tc.wantSTT {
-					t.Fatalf("STT calls = %d, matched = %v; want %d, %v", calls, matched, wantCalls, tc.wantSTT)
 				}
 			})
 		}
@@ -758,5 +636,90 @@ func TestAudiobookEndpointsGrantsStreamingSTTAndSessions(t *testing.T) {
 	})
 	if code != http.StatusBadRequest || badOut["code"] != "bad_mode" {
 		t.Fatalf("expected 400 bad_mode, got %d %v", code, badOut)
+	}
+}
+
+func TestSplitAudiobookStream(t *testing.T) {
+	f := newFolderFixture(t)
+	ctx := t.Context()
+	chapter := `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>The travelers crossed the river.</p></body></html>`
+	bookID, _ := f.writeBook(t, "novel.epub", buildTestAudioEPUB(t, "Example I", "Doe, Jane", chapter, chapter))
+	folder := store.Folder{ID: store.NewID(), Name: "Audio", RootPath: t.TempDir(), Kind: store.FolderPlain}
+	if err := f.st.CreateFolder(ctx, folder); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.AssignUserFolder(ctx, f.user.ID, folder.ID); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(folder.RootPath, "Jane Doe - Example 1")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Two seconds of MPEG-1 Layer III frames at 48 kHz, then one Opus page.
+	frame := make([]byte, 384)
+	copy(frame, []byte{0xff, 0xfb, 0x94, 0x00})
+	mp3 := bytes.Repeat(frame, 84)
+	ogg := make([]byte, 47)
+	copy(ogg, "OggS")
+	ogg[5] = 6
+	binary.LittleEndian.PutUint64(ogg[6:], 48000*3)
+	ogg[26], ogg[27] = 1, 19
+	copy(ogg[28:], "OpusHead")
+	for name, data := range map[string][]byte{"1.mp3": mp3, "2.ogg": ogg} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.reconcileFolder(t, folder)
+	f.reconcileFolder(t, folder)
+	base := "/v1/books/" + bookID + "/audio"
+	status, info := getJSON(t, f.ts.URL+base+"/info", f.token)
+	if status != 200 {
+		t.Fatalf("info: %d %v", status, info)
+	}
+	ab := info["audiobook"].(map[string]any)
+	first, second := sha256.Sum256(mp3), sha256.Sum256(ogg)
+	digest := sha256.Sum256(append(first[:], second[:]...))
+	if ab["split"] != true || ab["content_sha256"] != fmt.Sprintf("%x", digest) || math.Abs(ab["duration_seconds"].(float64)-5.016) > 0.00001 {
+		t.Fatalf("unexpected recording: %v", ab)
+	}
+	if ids, err := f.st.PlayableAudiobookBookIDs(ctx, f.user.ID, []string{bookID}, true); err != nil || ids[bookID] {
+		t.Fatalf("single-file downloads = %v, %v", ids, err)
+	}
+	status, ticket := post(t, f.ts.URL+base+"/ticket", f.token, map[string]any{})
+	if status != 200 {
+		t.Fatalf("ticket: %v %v", status, ticket)
+	}
+	stream := "/" + ticket["stream_url"].(string)
+	for _, query := range []string{"", "?track=-1", "?track=2", "?track=../1.mp3", "?track=0&track=1"} {
+		if resp, _ := f.get(t, stream+query, ""); resp.StatusCode != 400 {
+			t.Errorf("%s returned %d", query, resp.StatusCode)
+		}
+	}
+	for i, typ := range []string{"audio/mpeg", "audio/ogg"} {
+		req, _ := http.NewRequest(http.MethodGet, f.ts.URL+stream+fmt.Sprintf("?track=%d", i), nil)
+		req.Header.Set("Range", "bytes=0-3")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		orig := [][]byte{mp3, ogg}[i]
+		if err != nil || resp.StatusCode != 206 || resp.Header.Get("Content-Type") != typ || resp.Header.Get("ETag") != fmt.Sprintf(`"%x"`, sha256.Sum256(orig)) || !bytes.Equal(data, orig[:4]) {
+			t.Fatalf("track %d returned %d %v %x", i, resp.StatusCode, resp.Header, data)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "1.mp3"), frame, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if resp, _ := f.get(t, stream+"?track=0", ""); resp.StatusCode != 409 {
+		t.Fatalf("changed track returned %d", resp.StatusCode)
+	}
+	if err := f.st.UnassignUserFolder(ctx, f.user.ID, folder.ID); err != nil {
+		t.Fatal(err)
+	}
+	if resp, _ := f.get(t, stream+"?track=1", ""); resp.StatusCode != 404 {
+		t.Fatalf("revoked grant returned %d", resp.StatusCode)
 	}
 }

@@ -16,6 +16,22 @@
   // fallback keeps the file usable where there is no page (node tests).
   const t = globalThis.liseurT ?? ((key) => key);
 
+  // Keep the links inline when native popovers are unavailable.
+  const sections = document.getElementById('sections');
+  if (sections && 'popover' in sections) {
+    const narrow = window.matchMedia('(max-width: 60em)');
+    const phone = window.matchMedia('(max-width: 38em)');
+    const account = document.querySelector('.account');
+    const logout = account.querySelector('.logout');
+    function layoutSections() {
+      sections.toggleAttribute('popover', narrow.matches);
+      (phone.matches ? sections : account).append(logout);
+    }
+    layoutSections();
+    narrow.addEventListener('change', layoutSections);
+    phone.addEventListener('change', layoutSections);
+  }
+
   // Native dialogs provide focus trapping and Escape handling without
   // adding another UI dependency. Keep the inline form visible when a
   // browser cannot provide that primitive.
@@ -198,7 +214,7 @@
     const form = e.target;
     if (!(form instanceof HTMLFormElement)) return;
     if (form.closest('[hx-post],[hx-get],[hx-put],[hx-patch],[hx-delete]')) return;
-    const question = form.getAttribute('hx-confirm');
+    const question = e.submitter?.getAttribute('hx-confirm') || form.getAttribute('hx-confirm');
     if (question && !window.confirm(question)) {
       e.preventDefault();
       return;
@@ -510,6 +526,159 @@
         setTimeout(function () {
           window.location.reload();
         }, 1200);
+      }
+    });
+  })();
+
+  // Book page: unified Audiobook tabs and inline panel toggles.
+  (function () {
+    function selectAudiobookTab(section, name, moveFocus) {
+      if (!section || !name) return;
+      section.open = true;
+      const tabs = section.querySelectorAll('[data-audiobook-tab]');
+      const panels = section.querySelectorAll('[data-audiobook-panel]');
+      let activeTab = null;
+      tabs.forEach(function (tab) {
+        const match = tab.dataset.audiobookTab === name;
+        tab.classList.toggle('is-active', match);
+        tab.setAttribute('aria-selected', match ? 'true' : 'false');
+        tab.setAttribute('tabindex', match ? '0' : '-1');
+        if (match) activeTab = tab;
+      });
+      panels.forEach(function (panel) {
+        panel.hidden = panel.dataset.audiobookPanel !== name;
+      });
+      if (moveFocus && activeTab) activeTab.focus();
+    }
+
+    function openAudioTarget() {
+      const section = document.getElementById('audiobook');
+      if (!section) return;
+      if (location.hash === '#audiobook') section.open = true;
+      if (location.hash === '#listen' || location.hash === '#spotify-card') {
+        const panel = document.getElementById(location.hash.slice(1))?.closest('[data-audiobook-panel]');
+        if (panel) selectAudiobookTab(section, panel.dataset.audiobookPanel, false);
+      }
+    }
+    openAudioTarget();
+    window.addEventListener('hashchange', openAudioTarget);
+
+    document.addEventListener('click', function (e) {
+      const tab = e.target.closest && e.target.closest('[data-audiobook-tab]');
+      if (tab) {
+        const section = tab.closest('.book-audiobook');
+        selectAudiobookTab(section, tab.dataset.audiobookTab, false);
+        return;
+      }
+
+      const jump = e.target.closest && e.target.closest('[data-audiobook-select]');
+      if (jump) {
+        const section = document.getElementById('audiobook');
+        selectAudiobookTab(section, jump.dataset.audiobookSelect, false);
+        return;
+      }
+
+      const shift = e.target.closest && e.target.closest('.abs-offset [data-shift]');
+      if (shift) {
+        const input = shift.form.elements.offset;
+        const delta = Number(shift.dataset.shift) * Number(shift.form.querySelector('#abs-offset-step').value);
+        const value = delta ? (input.valueAsNumber || 0) + delta : 0;
+        input.value = String(Math.round(Math.min(10, Math.max(-10, value)) * 100) / 100);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        return;
+      }
+
+      const toggle = e.target.closest && e.target.closest('[data-toggle-target]');
+      if (toggle) {
+        const panel = document.getElementById(toggle.dataset.toggleTarget);
+        if (!panel) return;
+        const willOpen = panel.hidden;
+        panel.hidden = !willOpen;
+        toggle.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+        if (willOpen) {
+          const input = panel.querySelector('input[type="search"], input[type="text"]');
+          if (input) input.focus();
+        }
+      }
+    });
+
+    function updateOffset(input) {
+      const save = input.form.querySelector('button[value="offset"]');
+      const changed = input.valueAsNumber !== Number(input.defaultValue);
+      save.disabled = !input.validity.valid || !changed;
+      const preview = input.form.querySelector('output[data-seconds]');
+      if (!preview) return;
+      if (!changed) {
+        // Calibration stores finer precision than the editable percentage.
+        preview.value = preview.defaultValue;
+        return;
+      }
+      if (!input.validity.valid) {
+        preview.value = 'Enter −10 to +10';
+        return;
+      }
+      const seconds = input.valueAsNumber * Number(preview.dataset.seconds);
+      const tenths = Math.round(Math.abs(seconds) * 10);
+      const minutes = Math.floor(tenths / 600);
+      const rest = ((tenths % 600) / 10).toFixed(1);
+      const time = minutes ? minutes + 'm ' + rest.padStart(4, '0') : rest;
+      preview.value = tenths === 0 ? 'No shift'
+        : (seconds < 0 ? '−' : '+') + time + 's ' + (seconds < 0 ? 'earlier' : 'later')
+          + (minutes ? ' (' + (tenths / 10).toFixed(1) + ' s)' : '');
+    }
+
+    // Mirror the same recording and transcription fragments the tabs receive.
+    function updateAudioLinks() {
+      document.querySelectorAll('.book-audio-links a').forEach(link => {
+        const panel = document.getElementById('audiobook-panel-' + link.dataset.audiobookSelect);
+        const recording = panel.querySelector('.audiobook-recording-info');
+        link.hidden = !recording;
+        if (!recording) return;
+        const progress = panel.querySelector('.transcription-progress');
+        const status = recording.querySelector('.abs-warning, .audiobook-linked-badge');
+        let summary = status.textContent.trim();
+        if (progress) {
+          const percent = progress.querySelector('strong');
+          summary = progress.querySelector('span').textContent;
+          if (percent) summary += ' · ' + percent.textContent;
+        } else if (panel.querySelector('.transcript-count')) {
+          summary += ' · Transcript ready';
+        }
+        link.querySelector('span').textContent = ' · ' + summary;
+      });
+    }
+    updateAudioLinks();
+    document.querySelectorAll('#abs-offset-points').forEach(updateOffset);
+    document.addEventListener('htmx:afterSwap', function (e) {
+      if (e.target.closest('#audiobook')) updateAudioLinks();
+      if (!e.target.matches('.audiobook-provider-body')) return;
+      const panel = e.target.closest('[data-audiobook-panel]');
+      if (!panel) return;
+      const tab = document.getElementById(panel.getAttribute('aria-labelledby'));
+      tab.querySelector('.tab-indicator').hidden = !panel.querySelector('.audiobook-recording-head');
+      const input = panel.querySelector('#abs-offset-points');
+      if (input) updateOffset(input);
+    });
+    document.addEventListener('input', function (e) {
+      if (e.target.id === 'abs-offset-points') updateOffset(e.target);
+    });
+
+    document.addEventListener('keydown', function (e) {
+      const tab = e.target.closest && e.target.closest('[data-audiobook-tab]');
+      if (!tab) return;
+      const section = tab.closest('.book-audiobook');
+      if (!section) return;
+      const tabs = Array.prototype.slice.call(section.querySelectorAll('[data-audiobook-tab]'));
+      const idx = tabs.indexOf(tab);
+      if (idx === -1) return;
+      let next = -1;
+      if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = tabs.length - 1;
+      if (next !== -1) {
+        e.preventDefault();
+        selectAudiobookTab(section, tabs[next].dataset.audiobookTab, true);
       }
     });
   })();

@@ -87,6 +87,17 @@ func testAudiobookLinks(t *testing.T, open OpenFunc) {
 	if cursor := linksByItem(t, s, u.ID)["item-1"]; cursor.PushedSeq != 7 || cursor.PushedMark != "12:false" {
 		t.Fatalf("cursor not stored: %+v", cursor)
 	}
+	got.Mapping = []byte(`{"offset":0.02}`)
+	if err := s.AdjustAudiobookMapping(ctx, u.ID, got); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AdjustAudiobookMapping(ctx, u.ID, got); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("stale adjustment: %v", err)
+	}
+	got = linksByItem(t, s, u.ID)["item-1"]
+	if got.PushedSeq != 7 || got.PushedMark != "12:false" || string(got.Mapping) != `{"offset":0.02}` {
+		t.Fatalf("adjustment changed cursor or lost mapping: %+v", got)
+	}
 	if got.State != store.AudiobookLinkActive || !got.ConfirmedLinear {
 		t.Fatalf("update not kept: %+v", got)
 	}
@@ -486,6 +497,22 @@ func testCatalogAudiobooksReconcileAndGrants(t *testing.T, open OpenFunc) {
 		t.Fatalf("expected ErrNotFound for u2 lacking audiobook folder grant, got %v", err)
 	}
 
+	save := func(user string, admin bool) error {
+		return s.SetBookAudiobookTranscript(ctx, user, admin, gotLink, []byte(`{"transcribed":true}`), now.Add(time.Second))
+	}
+	if err := save(u1.ID, false); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("read-only folders: %v", err)
+	}
+	if err := save(u2.ID, true); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("missing audio grant: %v", err)
+	}
+	if err := save(u1.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := save(u1.ID, true); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("overwrote a newer transcript: %v", err)
+	}
+
 	// 3. Plain-folder byte replacement at same path cascades book_audiobooks.
 	obsReplaced := obs1
 	obsReplaced.SizeBytes = 2000
@@ -673,7 +700,7 @@ func testPlayableAudiobookQueries(t *testing.T, open OpenFunc) {
 		viewer string
 		want   []string
 	}{{both.ID, []string{playable}}, {"", []string{playable}}, {booksOnly.ID, nil}} {
-		got, err := s.PlayableAudiobookBookIDs(ctx, tc.viewer, ids)
+		got, err := s.PlayableAudiobookBookIDs(ctx, tc.viewer, ids, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -690,6 +717,54 @@ func testPlayableAudiobookQueries(t *testing.T, open OpenFunc) {
 			}
 		}
 	}
+	t.Run("Transcribed", func(t *testing.T) {
+		link, _, err := s.BookAudiobookByBookID(ctx, both.ID, playable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		transcript := []byte(`{"transcribed":true,"segments":[{"quote":"A passage"}]}`)
+		if err := s.SetBookAudiobookTranscript(ctx, both.ID, true, link, transcript, now); err != nil {
+			t.Fatal(err)
+		}
+		remote := books["silent.epub"].ID
+		w, err := s.ResolveCatalogBookWork(ctx, both.ID, remote, store.Work{
+			ID: "remote-work", UserID: both.ID, Title: "Remote", CreatedAt: now,
+		}, nil, nil, true, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l := mkLink(w.WorkID, "remote", store.AudiobookLinkActive)
+		l.BookID, l.EditionSHA, l.Mapping = remote, "epub-silent", transcript
+		if err := s.CreateAudiobookLink(ctx, both.ID, l); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			viewer string
+			shelf  bool
+			count  int
+		}{{both.ID, true, 2}, {both.ID, false, 1}, {booksOnly.ID, true, 0}} {
+			// A one-book page must pick a match even with newer books
+			// that have no transcript.
+			var got = make(map[string]bool)
+			var cursor *store.CatalogBookCursor
+			for range 3 {
+				page, err := s.ListTranscribedCatalogBooks(ctx, tc.viewer, "", cursor, 1, false, tc.shelf)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(page) == 0 {
+					break
+				}
+				b := page[0]
+				got[b.ID] = true
+				cursor = &store.CatalogBookCursor{CreatedAt: b.CreatedAt, ID: b.ID}
+			}
+			if len(got) != tc.count || (tc.count > 0 && !got[playable]) || (tc.count == 2 && !got[remote]) {
+				t.Errorf("viewer %s, shelf %t: got %v, want %d", tc.viewer, tc.shelf, got, tc.count)
+			}
+		}
+	})
+
 	// The cursor pages past the one match.
 	listed, err := s.ListAudiobookCatalogBooks(ctx, both.ID, "f-play-books",
 		&store.CatalogBookCursor{CreatedAt: now.Add(time.Hour), ID: "zzz"}, 10, true)
@@ -705,5 +780,86 @@ func testPlayableAudiobookQueries(t *testing.T, open OpenFunc) {
 	}
 	if _, err := s.CatalogAudiobookByDigest(ctx, "", "nothing"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("unknown digest: %v", err)
+	}
+}
+
+// testReplaceAudiobookLink covers the one transaction a recording
+// replacement needs: a failure on either side of the swap leaves the old
+// link and its rejections untouched.
+func testReplaceAudiobookLink(t *testing.T, open OpenFunc) {
+	s := open(t)
+	ctx := context.Background()
+	now := time.Date(2026, time.May, 2, 12, 0, 0, 0, time.UTC)
+	u := MkUser(t, s, "abs-replace")
+	f := store.Folder{ID: "f-abs-replace", Name: "Books", RootPath: "/abs-replace", Kind: store.FolderPlain, CreatedAt: now, UpdatedAt: now}
+	if err := s.CreateFolder(ctx, f); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AssignUserFolder(ctx, u.ID, f.ID); err != nil {
+		t.Fatal(err)
+	}
+	doReconcile(t, s, f.ID, []store.ObservedBook{{
+		RelativePath: "replace.epub", SizeBytes: 10, MTime: now,
+		ContentSHA256: "sha-abs-replace", Title: "Replace", MediaType: "application/epub+zip",
+	}}, true, now)
+	book := knownByPath(t, s, f.ID)["replace.epub"]
+
+	wOld := MkWork(t, s, u, "abs-replace-old", "sha-abs-replace-old")
+	wNew := MkWork(t, s, u, "abs-replace-new", "sha-abs-replace-new")
+	wTaken := MkWork(t, s, u, "abs-replace-taken", "sha-abs-replace-taken")
+
+	old := mkLink(wOld.ID, "item-old", store.AudiobookLinkActive)
+	old.BookID, old.EditionSHA = book.ID, "sha-abs-replace"
+	if err := s.CreateAudiobookLink(ctx, u.ID, old); err != nil {
+		t.Fatal(err)
+	}
+	old = linksByItem(t, s, u.ID)["item-old"]
+	if err := s.CreateAudiobookLink(ctx, u.ID, mkLink(wTaken.ID, "item-taken", store.AudiobookLinkActive)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.ReplaceAudiobookLink(ctx, u.ID, absPeer, "item-old", old.Generation,
+		mkLink(wNew.ID, "item-taken", store.AudiobookLinkActive), true); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("replacing onto a taken item: %v", err)
+	}
+	if got := linksByItem(t, s, u.ID)["item-old"]; got.WorkID != wOld.ID || got.Generation != old.Generation {
+		t.Fatalf("a failed replacement changed the old link: %+v", got)
+	}
+	if rej, err := s.AudiobookRejections(ctx, u.ID, absPeer); err != nil || len(rej) != 0 {
+		t.Fatalf("a failed replacement recorded a rejection: %+v %v", rej, err)
+	}
+
+	// So does a stale generation: the caller observed a link that is gone.
+	if err := s.ReplaceAudiobookLink(ctx, u.ID, absPeer, "item-old", "not-the-generation",
+		mkLink(wNew.ID, "item-new", store.AudiobookLinkActive), true); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("replacing on a stale generation: %v", err)
+	}
+	if _, ok := linksByItem(t, s, u.ID)["item-old"]; !ok {
+		t.Fatal("a stale-generation replacement removed the old link")
+	}
+	if _, ok := linksByItem(t, s, u.ID)["item-new"]; ok {
+		t.Fatal("a stale-generation replacement inserted the new link")
+	}
+
+	replacement := mkLink(wNew.ID, "item-new", store.AudiobookLinkNeedsMapping)
+	if err := s.ReplaceAudiobookLink(ctx, u.ID, absPeer, "item-old", old.Generation, replacement, true); err != nil {
+		t.Fatal(err)
+	}
+	links := linksByItem(t, s, u.ID)
+	if _, ok := links["item-old"]; ok {
+		t.Fatal("the replaced link is still there")
+	}
+	if got := links["item-new"]; got.WorkID != wNew.ID || got.State != store.AudiobookLinkNeedsMapping {
+		t.Fatalf("replacement not stored: %+v", got)
+	}
+	rej, err := s.AudiobookRejections(ctx, u.ID, absPeer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rej) != 1 || rej[0] != (store.AudiobookRejection{WorkID: wOld.ID, ItemID: "item-old"}) {
+		t.Fatalf("replacement did not reject the old pair: %+v", rej)
+	}
+	if links, _ := s.AudiobookLinks(ctx, u.ID, "another-peer"); len(links) != 0 {
+		t.Fatalf("replacement leaked across peers: %+v", links)
 	}
 }

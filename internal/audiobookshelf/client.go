@@ -9,6 +9,7 @@ package audiobookshelf
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,6 +20,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -141,49 +143,35 @@ func cleanText(s string) string {
 // Chapter is one chapter of an audiobook, in seconds.
 type Chapter = m4b.Chapter
 
-// AudioFile is one underlying audio file of an audiobook item.
-type AudioFile struct {
-	Ino      string
-	Duration float64
-	MimeType string
-	Size     int64
-	Ext      string
-}
-
 // Item is one library item with what mapping and matching need.
 type Item struct {
+	AudioFiles []AudioFile `json:"-"`
 	ID         string
 	MediaType  string
 	Title      string
 	Subtitle   string
 	Authors    []string
+	Narrators  []string
+	Language   string
 	Duration   float64
 	Chapters   []Chapter
-	AudioFiles []AudioFile
-	UpdatedAt  int64
 }
 
 type itemWire struct {
 	ID        string `json:"id"`
 	MediaType string `json:"mediaType"`
-	UpdatedAt int64  `json:"updatedAt"`
 	Media     struct {
-		Duration   float64   `json:"duration"`
-		Chapters   []Chapter `json:"chapters"`
-		AudioFiles []struct {
-			Ino      string  `json:"ino"`
-			Duration float64 `json:"duration"`
-			MimeType string  `json:"mimeType"`
-			Metadata struct {
-				Size int64  `json:"size"`
-				Ext  string `json:"ext"`
-			} `json:"metadata"`
-		} `json:"audioFiles"`
-		Metadata struct {
-			Title      string `json:"title"`
-			Subtitle   string `json:"subtitle"`
-			AuthorName string `json:"authorName"`
-			Authors    []struct {
+		AudioFiles []AudioFile `json:"audioFiles"`
+		Duration   float64     `json:"duration"`
+		Chapters   []Chapter   `json:"chapters"`
+		Metadata   struct {
+			Title        string   `json:"title"`
+			Subtitle     string   `json:"subtitle"`
+			AuthorName   string   `json:"authorName"`
+			NarratorName string   `json:"narratorName"`
+			Narrators    []string `json:"narrators"`
+			Language     string   `json:"language"`
+			Authors      []struct {
 				Name string `json:"name"`
 			} `json:"authors"`
 		} `json:"metadata"`
@@ -192,20 +180,11 @@ type itemWire struct {
 
 func (w itemWire) item() Item {
 	it := Item{
-		ID: w.ID, MediaType: w.MediaType, UpdatedAt: w.UpdatedAt,
+		AudioFiles: w.Media.AudioFiles,
+		ID:         w.ID, MediaType: w.MediaType,
 		Title: w.Media.Metadata.Title, Subtitle: w.Media.Metadata.Subtitle,
+		Language: strings.TrimSpace(w.Media.Metadata.Language),
 		Duration: w.Media.Duration, Chapters: w.Media.Chapters,
-	}
-	for _, af := range w.Media.AudioFiles {
-		if af.Ino != "" {
-			it.AudioFiles = append(it.AudioFiles, AudioFile{
-				Ino:      af.Ino,
-				Duration: af.Duration,
-				MimeType: af.MimeType,
-				Size:     af.Metadata.Size,
-				Ext:      af.Metadata.Ext,
-			})
-		}
 	}
 	for _, a := range w.Media.Metadata.Authors {
 		if a.Name != "" {
@@ -217,6 +196,18 @@ func (w itemWire) item() Item {
 		for _, a := range strings.Split(w.Media.Metadata.AuthorName, ",") {
 			if a = strings.TrimSpace(a); a != "" {
 				it.Authors = append(it.Authors, a)
+			}
+		}
+	}
+	for _, n := range w.Media.Metadata.Narrators {
+		if n = strings.TrimSpace(n); n != "" {
+			it.Narrators = append(it.Narrators, n)
+		}
+	}
+	if len(it.Narrators) == 0 && w.Media.Metadata.NarratorName != "" {
+		for _, n := range strings.Split(w.Media.Metadata.NarratorName, ",") {
+			if n = strings.TrimSpace(n); n != "" {
+				it.Narrators = append(it.Narrators, n)
 			}
 		}
 	}
@@ -257,7 +248,8 @@ func (s Session) Validate(now time.Time) error {
 	case s.StartedAt < minTimestampMs || s.UpdatedAt < s.StartedAt || s.UpdatedAt > maxTimestampMs:
 		return fmt.Errorf("%w: timestamps %d..%d out of range", ErrMalformedSession, s.StartedAt, s.UpdatedAt)
 	case s.TimeListening > float64(s.UpdatedAt-s.StartedAt)/1000+60:
-		return fmt.Errorf("%w: listening time exceeds session span", ErrMalformedSession)
+		return fmt.Errorf("%w: listening time %.3fs exceeds session span %.3fs plus 60s",
+			ErrMalformedSession, s.TimeListening, float64(s.UpdatedAt-s.StartedAt)/1000)
 	case s.UpdatedAt > now.Add(maxClockSkew).UnixMilli():
 		return fmt.Errorf("%w: updatedAt %d", ErrFutureSession, s.UpdatedAt)
 	}
@@ -427,43 +419,6 @@ func (c *Client) ItemSessions(ctx context.Context, itemID string, page, perPage 
 	return p, err
 }
 
-// FileRange reads an inclusive byte range [start, end] of an item's audio file.
-func (c *Client) FileRange(ctx context.Context, itemID, ino string, start, end int64) ([]byte, error) {
-	if start < 0 || end < start || end-start+1 > maxResponseBytes {
-		return nil, fmt.Errorf("audiobookshelf: invalid byte range %d..%d", start, end)
-	}
-	path := "/api/items/" + url.PathEscape(itemID) + "/file/" + url.PathEscape(ino)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.key)
-	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
-	req.Header.Set("User-Agent", "liseur-sync")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("audiobookshelf: GET %s: %w", path, unwrapURLError(err))
-	}
-	defer resp.Body.Close()
-	want := end - start + 1
-	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, want+1))
-	switch {
-	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
-		return nil, ErrUnauthorized
-	case resp.StatusCode == http.StatusNotFound:
-		return nil, ErrNotFound
-	case resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("audiobookshelf: GET %s: server answered %s", path, cleanText(resp.Status))
-	}
-	if readErr != nil {
-		return nil, fmt.Errorf("audiobookshelf: GET %s: %w", path, readErr)
-	}
-	if resp.StatusCode == http.StatusOK && int64(len(raw)) > want {
-		raw = raw[:want]
-	}
-	return raw, nil
-}
-
 func (c *Client) getJSON(ctx context.Context, path string, into any) error {
 	raw, err := c.do(ctx, http.MethodGet, path, nil)
 	if err != nil {
@@ -556,4 +511,71 @@ func firstLine(s string) string {
 		return "(empty body)"
 	}
 	return s
+}
+
+type AudioFile struct {
+	Duration float64 `json:"duration,omitempty"`
+	Index    int     `json:"index,omitempty"`
+	Exclude  bool    `json:"exclude,omitempty"`
+	Ino      string  `json:"ino"`
+	Metadata struct {
+		Path  string  `json:"path"`
+		Size  int64   `json:"size"`
+		Mtime float64 `json:"mtimeMs"`
+	} `json:"metadata"`
+}
+
+func (item Item) PlaybackFiles() []AudioFile {
+	var files []AudioFile
+	for _, f := range item.AudioFiles {
+		if !f.Exclude {
+			files = append(files, f)
+		}
+	}
+	slices.SortStableFunc(files, func(a, b AudioFile) int {
+		return cmp.Compare(a.Index, b.Index)
+	})
+	return files
+}
+
+// RecordingRevision binds a transcript to the ordered playable files, including their sizes and mtimes.
+func (item Item) RecordingRevision() string {
+	raw, _ := json.Marshal(item.PlaybackFiles())
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
+
+// StreamAudio uses the caller's transfer deadline instead of the short metadata timeout.
+func (c *Client) StreamAudio(ctx context.Context, itemID, ino string) (io.ReadCloser, error) {
+	resp, err := c.OpenAudio(ctx, itemID, ino, "")
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("download from Audiobookshelf returned HTTP %d", resp.StatusCode)
+	}
+	return resp.Body, nil
+}
+
+// OpenAudio accepts only a file selected from the current linked item.
+func (c *Client) OpenAudio(ctx context.Context, itemID, ino, byteRange string) (*http.Response, error) {
+	if ino == "" || itemID == "" {
+		return nil, ErrNotFound
+	}
+	endpoint := c.baseURL + "/api/items/" + url.PathEscape(itemID) + "/file/" + url.PathEscape(ino) + "/download"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.key)
+	if byteRange != "" {
+		req.Header.Set("Range", byteRange)
+	}
+	client := *c.http
+	client.Timeout = 0
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, errors.New("audio transfer from Audiobookshelf failed")
+	}
+	return resp, nil
 }

@@ -814,6 +814,14 @@ type UserBookWork struct {
 	CreatedAt time.Time
 }
 
+// WorkBookLink describes the first active book a reader can open for a
+// mapped work. The zero value means every copy is missing or hidden.
+type WorkBookLink struct {
+	BookID    string
+	MediaType string
+	CreatedAt time.Time
+}
+
 // CatalogBookCursor is the exclusive cursor for catalog listings. It
 // pairs the sort key with the id so that books created in the same
 // instant still page deterministically.
@@ -865,6 +873,7 @@ type CatalogEntity struct {
 	Name           string
 	NormalizedName string
 	ScannedName    string
+	SharedRename   string // Shared override, when present, on a series detail read.
 	NameSource     SeriesSource
 	BookCount      int
 	CreatedAt      time.Time
@@ -1262,6 +1271,7 @@ const (
 // Op is one operation in the append-only per-user log: a position, or
 // an explicit reading-status act riding beside the positions.
 type Op struct {
+	ExpectedSeq *int64 // Optional write precondition on the work’s newest op. Never stored.
 	UserID      string
 	Seq         int64
 	OpID        string // client-generated deterministic opaque id
@@ -2186,11 +2196,13 @@ type Store interface {
 	EvaluationHeads(ctx context.Context, userID string) (map[string]map[string]string, error)
 	ReadEvaluation(ctx context.Context, userID, workID string) ([]EvaluationField, error)
 
-	// Metadata overrides are a reader's own title, author, description and
+	// Metadata overrides are a reader's private book details and
 	// cover for one work. Values are canonical JSON: null unsets a field, so
-	// a cleared field leaves no row behind. Reusing a write ID with
+	// a cleared field retains its change marker. Reusing a write ID with
 	// different content is ErrIDMismatch and never rewrites a newer field.
 	WriteWorkMetadata(ctx context.Context, userID, workID string, item WorkMetadataWrite) error
+	EditCatalogMetadata(ctx context.Context, userID string, edits []CatalogMetadataEdit) error
+	CatalogMetadataForBooks(ctx context.Context, userID string, bookIDs []string) (map[string]map[string]string, error)
 	ReadWorkMetadata(ctx context.Context, userID, workID string) (WorkMetadata, error)
 	// PutWorkCover stores an already-rendered image and returns the stamp
 	// the row carries. DeleteWorkCover leaves a tombstone rather than no
@@ -2489,7 +2501,7 @@ type Store interface {
 	// one layer, in one transaction.
 	//
 	// It writes a claim per book, preserving each book's other series
-	// memberships as they resolve for userID: renumbering a trilogy must
+	// memberships in the target layer: renumbering a trilogy must
 	// not silently drop a volume's membership of an omnibus.
 	ReorderSeries(ctx context.Context, userID, seriesID string, scope SeriesSource, order []SeriesPlacement, at time.Time) error
 	// BookSeriesLayers reads all three layers for one book, so an editor
@@ -2575,16 +2587,11 @@ type Store interface {
 	UserBookWork(ctx context.Context, userID, bookID string) (UserBookWork, error)
 	// WorkBookIDs lists the caller's books mapped to one work.
 	WorkBookIDs(ctx context.Context, userID, workID string) ([]string, error)
-	// WorksWithCatalogMappings reports which of these works this account
-	// still has a user_book_works row for, ignoring folder grants.
-	//
-	// It exists because WorkBookIDs applies the grant filter, so a reader
-	// whose folder was revoked looks bookless — and a bookless work is
-	// offered a delete that DeleteWork then refuses, since a catalog book
-	// does still map it (ADR-0024, ADR-0029). This is the signal that
-	// affordance is drawn from. Existence booleans only: no book id, no
-	// folder id, no count.
-	WorksWithCatalogMappings(ctx context.Context, userID string, workIDs []string) (map[string]bool, error)
+	// WorkBookLinks returns one entry per mapped work for this account.
+	// The lowest active book ID visible through a folder grant wins.
+	// Presence alone blocks deletion (ADR-0024), even when the entry
+	// reveals no book because all copies are missing or hidden.
+	WorkBookLinks(ctx context.Context, userID string) (map[string]WorkBookLink, error)
 
 	// Works / editions / aliases.
 	// ResolveWork atomically resolves identifiers ordered strongest-first,
@@ -2761,6 +2768,9 @@ type Store interface {
 	// the account's live words, enforced inside the write transaction.
 	PushVocabularyWords(ctx context.Context, userID, deviceID string, items []VocabularyWordWrite, maxLiveWords int) ([]VocabularyWordResult, error)
 	PushVocabularyReviews(ctx context.Context, userID, deviceID string, items []VocabularyReviewWrite) ([]VocabularyReviewResult, error)
+	// VocabularyWord returns one word including a deletion tombstone, if any.
+	VocabularyWord(ctx context.Context, userID, language, normalized string) (VocabularyWord, bool, error)
+
 	// VocabularyChanges returns words and reviews with seq > since, in
 	// seq order, tombstones included. When maxBytes > 0 the page also
 	// stops at a byte budget, always emitting at least one item.
@@ -2908,6 +2918,9 @@ type Store interface {
 	//
 	// AudiobookLinks lists one peer's links for the account.
 	AudiobookLinks(ctx context.Context, userID, peer string) ([]AudiobookLink, error)
+	// AudiobookLinksForBook restricts the peer query to a single book so
+	// a range read never loads unrelated transcripts.
+	AudiobookLinksForBook(ctx context.Context, userID, peer, bookID string) ([]AudiobookLink, error)
 	// CreateAudiobookLink inserts a link and clears any rejection of
 	// that exact pair. ErrConflict when either the work or the item is
 	// already linked for this peer; ErrNotFound when the work is gone.
@@ -2915,11 +2928,19 @@ type Store interface {
 	// UpdateAudiobookLink requires the observed generation and replaces it
 	// on success. It never writes sync cursors. A stale generation conflicts.
 	UpdateAudiobookLink(ctx context.Context, userID string, l AudiobookLink) error
+	// AdjustAudiobookMapping rotates the generation and preserves the sync cursors.
+	AdjustAudiobookMapping(ctx context.Context, userID string, l AudiobookLink) error
 	UpdateAudiobookCursor(ctx context.Context, userID string, l AudiobookLink) error
 	// DeleteAudiobookLink removes one link. With reject set it also
 	// records the pair as one automatic matching must never propose
 	// again, in the same transaction.
 	DeleteAudiobookLink(ctx context.Context, userID, peer, itemID, generation string, reject bool) error
+	// ReplaceAudiobookLink deletes one link by generation and inserts its
+	// replacement in the same transaction, so a replacement that fails
+	// leaves the old link and its rejections untouched.
+	// ErrConflict when the observed link is gone or the replacement
+	// collides; ErrNotFound when the replacement's work is gone.
+	ReplaceAudiobookLink(ctx context.Context, userID, peer, oldItemID, oldGeneration string, l AudiobookLink, rejectOld bool) error
 	// AudiobookRejections lists the pairs automatic matching skips.
 	AudiobookRejections(ctx context.Context, userID, peer string) ([]AudiobookRejection, error)
 	// AppendAudiobookSession records one revision of one listening
@@ -2946,6 +2967,7 @@ type Store interface {
 	ActiveCatalogAudiobooks(ctx context.Context) ([]CatalogAudiobook, error)
 	BookAudiobookByBookID(ctx context.Context, viewerID, bookID string) (BookAudiobook, CatalogAudiobook, error)
 	ListBookAudiobooks(ctx context.Context) ([]BookAudiobook, error)
+	SetBookAudiobookTranscript(ctx context.Context, userID string, admin bool, link BookAudiobook, mapping []byte, at time.Time) error
 	UpsertBookAudiobook(ctx context.Context, link BookAudiobook, at time.Time) error
 	DeleteBookAudiobook(ctx context.Context, bookID string) error
 	// CatalogAudiobookByDigest finds an active audiobook by content
@@ -2954,15 +2976,30 @@ type Store interface {
 	// PlayableAudiobookBookIDs answers which of bookIDs this viewer can
 	// listen to: an active alignment whose digests still hold, with a
 	// grant on both the book's and the audiobook's folders.
-	PlayableAudiobookBookIDs(ctx context.Context, viewerID string, bookIDs []string) (map[string]bool, error)
+	PlayableAudiobookBookIDs(ctx context.Context, viewerID string, bookIDs []string, singleFileOnly bool) (map[string]bool, error)
 	// ListAudiobookCatalogBooks pages a folder's books like
 	// ListCatalogBooks (ascending) or ListRecentCatalogBooks, keeping
 	// only those PlayableAudiobookBookIDs would answer for.
 	ListAudiobookCatalogBooks(ctx context.Context, viewerID, folderID string, cursor *CatalogBookCursor, limit int, ascending bool) ([]CatalogBook, error)
+	// ListTranscribedCatalogBooks pages books with saved transcripts. An
+	// empty folder means every granted folder. Audiobookshelf mappings
+	// belong to viewerID and are included only when includeShelf is true.
+	ListTranscribedCatalogBooks(ctx context.Context, viewerID, folderID string, cursor *CatalogBookCursor, limit int, ascending, includeShelf bool) ([]CatalogBook, error)
 }
 
-// CatalogAudiobook is one .m4b audiobook discovered in a watched folder.
+// AudiobookTrack is a private file snapshot in playback order. Only
+// chapter times and titles are exposed to clients.
+type AudiobookTrack struct {
+	Name     string
+	Size     int64
+	MTime    time.Time
+	SHA256   string
+	Duration float64
+}
+
+// CatalogAudiobook is a single M4B or a directory of audio tracks.
 type CatalogAudiobook struct {
+	TracksJSON      []byte
 	ID              string
 	FolderID        string
 	Status          BookStatus
@@ -2987,9 +3024,13 @@ type CatalogAudiobook struct {
 	AbsentAt        *time.Time
 }
 
+// Split reports whether the recording is stored as individual tracks.
+func (a CatalogAudiobook) Split() bool { return len(a.TracksJSON) > 0 && string(a.TracksJSON) != "[]" }
+
 // KnownAudiobook is what ReconcileFolderAudiobooks's caller has on record
 // for one audiobook in a folder.
 type KnownAudiobook struct {
+	TracksJSON    []byte
 	ID            string
 	Status        BookStatus
 	RelativePath  string
@@ -3001,8 +3042,9 @@ type KnownAudiobook struct {
 	CueSizeBytes  int64
 }
 
-// ObservedAudiobook is one .m4b file a watched-folder pass observed.
+// ObservedAudiobook is one recording a watched-folder pass observed.
 type ObservedAudiobook struct {
+	TracksJSON      []byte
 	RelativePath    string
 	CalibreID       *int64
 	SizeBytes       int64

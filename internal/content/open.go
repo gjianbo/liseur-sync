@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/chmouel/liseur-sync/internal/store"
+	"golang.org/x/sys/unix"
 )
 
 // OpenBook opens a catalog book's file under its folder's root.
@@ -51,13 +52,31 @@ func OpenBook(
 	return opened, info.Size(), nil
 }
 
-// OpenAudiobook opens a catalog audiobook's .m4b file under its folder's root,
+// OpenAudiobook opens a catalog audio file under its folder's root,
 // enforcing the same rooted no-symlink open and stat verification as OpenBook.
 func OpenAudiobook(
 	ctx context.Context, rootPath string, ab store.CatalogAudiobook,
 ) (*os.File, int64, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
+	}
+	if IsAudioTrack(ab.RelativePath) {
+		f, err := OpenMappedAudio(rootPath, ab.RelativePath, ab.SizeBytes)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, 0, ErrStageMissing
+			}
+			if errors.Is(err, ErrSourceChanged) {
+				return nil, 0, err
+			}
+			return nil, 0, ErrUnsafePath
+		}
+		info, err := f.Stat()
+		if err != nil || !info.ModTime().Equal(ab.MTime) {
+			f.Close()
+			return nil, 0, ErrSourceChanged
+		}
+		return f, info.Size(), nil
 	}
 	opened, info, err := openUnderRoot(rootPath, ab.RelativePath)
 	if err != nil {
@@ -213,4 +232,72 @@ func SafeRelativePath(relative string) bool {
 		}
 	}
 	return true
+}
+
+func IsAudioTrack(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".mp3", ".ogg", ".opus":
+		return true
+	}
+	return false
+}
+
+// OpenMappedAudio opens a recording on a shared Audiobookshelf mount.
+func OpenMappedAudio(root, relative string, size int64) (*os.File, error) {
+	if !SafeRelativePath(relative) || (!strings.EqualFold(path.Ext(relative), ".m4b") && !IsAudioTrack(relative)) {
+		return nil, ErrUnsafePath
+	}
+	dir, err := openAudioDir(root, path.Dir(relative))
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	fd, err := unix.Openat(int(dir.Fd()), path.Base(relative), unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), path.Join(root, relative))
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		f.Close()
+		return nil, ErrUnsafePath
+	}
+	if size > 0 && info.Size() != size {
+		f.Close()
+		return nil, ErrSourceChanged
+	}
+	return f, nil
+}
+
+func openAudioDir(root, relative string) (*os.File, error) {
+	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	// The administrator chooses the mount. Never follow links beneath it.
+	fd, err := unix.Open(root, flags&^unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	if relative != "" && relative != "." {
+		for part := range strings.SplitSeq(relative, "/") {
+			next, err := unix.Openat(fd, part, flags, 0)
+			unix.Close(fd)
+			if err != nil {
+				return nil, err
+			}
+			fd = next
+		}
+	}
+	return os.NewFile(uintptr(fd), path.Join(root, relative)), nil
+}
+
+// ReadAudioDir lists one directory, opening each component without following links.
+func ReadAudioDir(root, relative string) ([]os.DirEntry, error) {
+	if relative != "" && !SafeRelativePath(relative) {
+		return nil, ErrUnsafePath
+	}
+	dir, err := openAudioDir(root, relative)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return dir.ReadDir(-1)
 }

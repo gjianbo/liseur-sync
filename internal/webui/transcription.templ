@@ -1,0 +1,164 @@
+package webui
+
+import "net/url"
+
+templ generationStatus(prefix, csrf, book, provider string, v generationView) {
+	<div class="transcription-job">
+		<div class="transcription-progress" role="status" hx-get={ prefix + "books/" + book + "/generate?provider=" + provider } hx-trigger="every 3s" hx-target="closest .transcription-job" hx-swap="outerHTML">
+			<span>{ v.Message }</span>
+			if v.Percent != "" {
+				<strong>{ v.Percent }%</strong>
+			}
+			if v.Percent != "" || v.State != "failed" && v.State != "paused" {
+				<progress
+					aria-label="Transcription progress"
+					max="100"
+					if v.Percent != "" {
+						value={ v.Percent }
+					}
+				></progress>
+			}
+		</div>
+		if token := v.token(); token != "" {
+			<form class="audio-generation" id={ "controls-" + token + "-" + v.State } hx-preserve="true" method="post" action={ prefix + "books/" + book + "/generate" }>
+				<input type="hidden" name="csrf" value={ csrf }/>
+				<input type="hidden" name="provider" value={ provider }/>
+				<input type="hidden" name="generation" value={ v.job.Generation }/>
+				<input type="hidden" name="job" value={ token }/>
+				switch v.State {
+					case "queued", "running":
+						<button type="submit" name="action" value="pause">Pause</button>
+					case "paused":
+						<button type="submit" name="action" value="resume">Resume</button>
+					case "failed":
+						<button type="submit" name="action" value="resume">Retry</button>
+				}
+				<button class="danger" type="submit" name="action" value="cancel" hx-confirm="Cancel transcription and discard its progress? Your book and recording will stay intact.">Cancel</button>
+				if v.Deadline != "" {
+					<small class="muted">Saved progress expires { v.Deadline }.</small>
+				}
+			</form>
+		}
+	</div>
+}
+
+templ generateTranscript(prefix, csrf, book, provider, generation string, passages int, v generationView) {
+	if v.Running {
+		@generationStatus(prefix, csrf, book, provider, v)
+	} else {
+		<form class="audio-generation" method="post" action={ prefix + "books/" + book + "/generate" }>
+			<input type="hidden" name="csrf" value={ csrf }/>
+			<input type="hidden" name="provider" value={ provider }/>
+			<input type="hidden" name="generation" value={ generation }/>
+			if provider == "audiobookshelf" {
+				<label>
+					Recording source
+					<select name="source">
+						<option value="auto">Automatic</option>
+						<option value="file">Local file or folder</option>
+						<option value="stream">Stream from Audiobookshelf</option>
+					</select>
+				</label>
+				<input type="hidden" name="mapping"/>
+				<div class="recording-path">
+					<label for="recording-path">M4B file or track folder</label>
+					<input id="recording-path" type="text" name="path" placeholder="/audiobooks/Book"/>
+					<button
+						type="button"
+						class="btn"
+						data-dialog-open="recording-browser"
+						aria-haspopup="dialog"
+						hx-get={ prefix + "books/" + book + "/recordings?generation=" + url.QueryEscape(generation) }
+						hx-params="none"
+						hx-target="#recording-list"
+						hx-sync="#recording-browser:replace"
+					>@uiIcon("Folders") Browse server</button>
+				</div>
+			}
+			if passages > 0 {
+				<button class="btn primary" type="submit">Generate replacement transcript</button>
+			} else {
+				<button class="btn primary" type="submit">Generate transcript</button>
+			}
+		</form>
+		if provider == "audiobookshelf" {
+			<dialog id="recording-browser" class="folder-dialog" aria-labelledby="recording-browser-title" hx-target="#recording-list" hx-sync="this:replace">
+				<div class="dialog-head">
+					<h2 id="recording-browser-title">Choose an M4B or track folder</h2>
+					<form method="dialog">
+						<button type="submit" class="dialog-close" aria-label="Close">✕</button>
+					</form>
+				</div>
+				<div id="recording-list" aria-live="polite">Loading folders…</div>
+			</dialog>
+		}
+	}
+}
+
+templ recordingFiles(v recordingListing) {
+	<div class="recording-location">
+		if v.Up != "" {
+			<button type="button" class="btn" hx-get={ v.Up }>↑ Up</button>
+		}
+		<strong>{ v.Location }</strong>
+	</div>
+	if v.Problem != "" {
+		<p class="muted">{ v.Problem }</p>
+	} else if len(v.Entries) == 0 {
+		<p class="muted">No matching recording or subfolders here.</p>
+	} else {
+		<input type="search" aria-label="Filter this folder" placeholder="Filter this folder"/>
+		<div class="recording-entries">
+			for _, entry := range v.Entries {
+				if entry.FolderURL != "" {
+					<button type="button" hx-get={ entry.FolderURL }>@uiIcon("Folders")<span>{ entry.Name }</span></button>
+				} else {
+					<button type="button" data-recording-file={ entry.File } data-mapping={ v.Mapping }>@uiIcon("Audiobookshelf")<span>{ entry.Name }</span></button>
+				}
+			}
+			<p class="muted">No matching folders or files.</p>
+		</div>
+	}
+}
+
+templ adminTranscribe(prefix string, lang Lang, csrf string, v transcribeAdminView, flash Flash) {
+	<h2>Transcription</h2>
+	<p>Generate passage timings for a local audiobook or an Audiobookshelf recording from the book page.</p>
+	@adminFlash(lang, flash)
+	<section class="card">
+		<h3>Connection</h3>
+		<p>{ v.Status }</p>
+		if v.Restart {
+			<p>Restart liseur-sync to apply the saved settings.</p>
+		}
+		if v.ReadOnly != "" {
+			<p class="muted">{ v.ReadOnly }</p>
+		} else {
+			<form method="post" action={ prefix + "admin/transcribe" }>
+				<input type="hidden" name="csrf" value={ csrf }/>
+				<label class="check">
+					<input type="checkbox" name="enabled" checked?={ v.Config.Enabled }/>
+					Enable full-book transcription
+				</label>
+				<label>Server URL
+					<input type="url" name="url" value={ v.Config.URL } placeholder="http://192.168.1.20:8765"/>
+				</label>
+				<p class="muted">Leave blank to discover localhost or the Compose service on port 8765. Use a trusted network.</p>
+				<label>Unix socket
+					<input type="text" name="socket" value={ v.Config.Socket } placeholder="Automatic"/>
+				</label>
+				<label>Audiobookshelf folder mappings
+					<textarea name="paths" rows="3" placeholder="/books => /audiobooks">{ v.Config.MappingText() }</textarea>
+				</label>
+				<p class="muted">Enter one Audiobookshelf folder and its location on Sync per line, separated by =&gt;. Unmapped recordings stream from Audiobookshelf.</p>
+				<label>Your password
+					<input name="admin_password" type="password" required autocomplete="current-password"/>
+				</label>
+				<div class="form-actions">
+					<button type="submit" name="action" value="test">Test connection</button>
+					<button type="submit" class="primary">Save</button>
+				</div>
+			</form>
+		}
+	</section>
+}

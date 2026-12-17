@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/chmouel/liseur-sync/internal/config"
@@ -17,12 +18,12 @@ type Service struct {
 	Store    store.Store
 	Client   *Client
 	Cfg      config.AudiobookshelfConfig
-	STT      config.SpeechToTextConfig
 	gate     chan struct{}
 	loadBook func(context.Context, store.CatalogBook) ([]BookChapter, []Resource, error)
 }
 
 type ItemView struct {
+	Adjustment       AdjustmentView
 	Suggestions      []Suggestion
 	AudioMissing     bool
 	BookTitle        string
@@ -38,8 +39,8 @@ type ItemView struct {
 	LocalProgression *float64
 }
 
-func NewService(st store.Store, cfg config.AudiobookshelfConfig, stt config.SpeechToTextConfig) *Service {
-	return &Service{Store: st, Client: NewClient(cfg), Cfg: cfg, STT: stt, gate: make(chan struct{}, 1)}
+func NewService(st store.Store, cfg config.AudiobookshelfConfig) *Service {
+	return &Service{Store: st, Client: NewClient(cfg), Cfg: cfg, gate: make(chan struct{}, 1)}
 }
 
 func (s *Service) account(ctx context.Context, userID string) (store.User, error) {
@@ -158,6 +159,135 @@ func (s *Service) MatchView(ctx context.Context, userID, itemID string, suggesti
 	return rows, nil
 }
 
+// BookView returns the Audiobookshelf recording linked to one catalog book,
+// or nil when no recording is linked. It fetches only the linked item instead
+// of enumerating the entire remote library.
+func (s *Service) BookView(ctx context.Context, userID, bookID string) (*ItemView, error) {
+	return s.bookView(ctx, userID, bookID, false)
+}
+
+// PlaybackItem revalidates the account and files without computing a progress
+// adjustment or decoding the transcript for each range request.
+func (s *Service) PlaybackItem(ctx context.Context, userID, bookID string) (*ItemView, error) {
+	return s.bookView(ctx, userID, bookID, true)
+}
+
+func (s *Service) bookView(ctx context.Context, userID, bookID string, playback bool) (*ItemView, error) {
+	if _, err := s.account(ctx, userID); err != nil {
+		return nil, err
+	}
+	me, err := s.Client.Me(ctx)
+	if err != nil {
+		return nil, err
+	}
+	peer := PeerIdentity(s.Cfg.BaseURL, me.ID)
+	links, err := s.Store.AudiobookLinksForBook(ctx, userID, peer, bookID)
+	if err != nil || len(links) == 0 || links[0].BookID != bookID {
+		return nil, err
+	}
+	found := &links[0]
+	row := ItemView{Link: found}
+	if playback {
+		if found.State == store.AudiobookLinkSuspended {
+			return nil, nil
+		}
+		row.Item, err = s.Client.Item(ctx, found.ItemID)
+		return &row, err
+	}
+	if len(found.Mapping) > 0 {
+		_ = json.Unmarshal(found.Mapping, &row.Mapping)
+	}
+	now := time.Now().UTC()
+	for _, p := range me.MediaProgress {
+		if p.LibraryItemID == found.ItemID && p.Validate(now) == nil {
+			pCopy := p
+			row.RemoteProgress = &pCopy
+			break
+		}
+	}
+	item, err := s.Client.Item(ctx, found.ItemID)
+	if errors.Is(err, ErrNotFound) {
+		row.AudioMissing = true
+		row.Item = Item{ID: found.ItemID, Title: "Unavailable audiobook"}
+		return &row, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	row.Item = item
+	if found.State == store.AudiobookLinkActive {
+		head, err := s.head(ctx, userID, found.WorkID)
+		if err != nil {
+			return nil, err
+		}
+		row.Adjustment = adjustmentView(row, head, now)
+	}
+	if found.State == store.AudiobookLinkNeedsMapping {
+		if book, e := s.Store.CatalogBookByID(ctx, userID, bookID); e == nil {
+			m, linearAllowed, e := s.mapping(ctx, book, item, found.ConfirmedLinear)
+			row.LinearAllowed = linearAllowed
+			if e == nil || errors.Is(e, ErrNoAlignment) {
+				row.Mapping = m
+			}
+		}
+	}
+	return &row, nil
+}
+
+// SearchItems searches unlinked Audiobookshelf recordings matching query.
+// Items already linked to another book are excluded; the item currently
+// linked to bookID (if any) is also excluded.
+func (s *Service) SearchItems(ctx context.Context, userID, bookID, query string) ([]Item, error) {
+	if _, err := s.account(ctx, userID); err != nil {
+		return nil, err
+	}
+	me, err := s.Client.Me(ctx)
+	if err != nil {
+		return nil, err
+	}
+	peer := PeerIdentity(s.Cfg.BaseURL, me.ID)
+	links, err := s.links(ctx, userID, peer)
+	if err != nil {
+		return nil, err
+	}
+	items, err := s.Client.Items(ctx)
+	if err != nil {
+		return nil, err
+	}
+	terms := store.SearchTerms(query)
+	var out []Item
+	for _, item := range items {
+		if _, taken := links[item.ID]; taken {
+			continue
+		}
+		if len(terms) > 0 {
+			title, authors := item.Credits()
+			haystack := store.FoldForSearch(strings.Join([]string{
+				title, item.Title, item.Subtitle,
+				strings.Join(authors, " "),
+				strings.Join(item.Authors, " "),
+				strings.Join(item.Narrators, " "),
+				item.Language,
+			}, " "))
+			matched := true
+			for _, term := range terms {
+				if !strings.Contains(haystack, term) {
+					matched = false
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		out = append(out, item)
+		if len(out) >= 25 {
+			break
+		}
+	}
+	return out, nil
+}
+
 func (s *Service) itemViews(ctx context.Context, userID, peer string, me Me) ([]ItemView, error) {
 	if err := s.lock(ctx); err != nil {
 		return nil, err
@@ -262,6 +392,12 @@ func (s *Service) itemViews(ctx context.Context, userID, peer string, me Me) ([]
 }
 
 func (s *Service) Link(ctx context.Context, userID, itemID, bookID string) error {
+	return s.LinkIf(ctx, userID, itemID, bookID, nil)
+}
+
+// LinkIf checks the proposed recording under the sync lock, before any
+// work resolution. Returning false from approve leaves the book untouched.
+func (s *Service) LinkIf(ctx context.Context, userID, itemID, bookID string, approve func(string, store.CatalogBook, Item) (bool, error)) error {
 	if err := s.lock(ctx); err != nil {
 		return err
 	}
@@ -284,7 +420,14 @@ func (s *Service) Link(ctx context.Context, userID, itemID, bookID string) error
 	if err != nil {
 		return err
 	}
-	l, err := s.newLink(ctx, userID, PeerIdentity(s.Cfg.BaseURL, me.ID), book, item, "manual")
+	peer := PeerIdentity(s.Cfg.BaseURL, me.ID)
+	if approve != nil {
+		ok, err := approve(peer, book, item)
+		if err != nil || !ok {
+			return err
+		}
+	}
+	l, err := s.newLink(ctx, userID, peer, book, item, "manual")
 	if err != nil {
 		return err
 	}
@@ -296,6 +439,48 @@ func (s *Service) Link(ctx context.Context, userID, itemID, bookID string) error
 		return err
 	}
 	return s.Store.CreateAudiobookLink(ctx, userID, l)
+}
+
+// ReplaceLink swaps one recording for another in one store transaction.
+// Everything the new link needs — the server, the item, the book and its
+// alignment — is resolved before anything touches the old link, so a
+// failure here leaves the reader's working link in place.
+func (s *Service) ReplaceLink(ctx context.Context, userID, oldItemID, oldGeneration, newItemID, bookID string) error {
+	if err := s.lock(ctx); err != nil {
+		return err
+	}
+	defer s.unlock()
+	if _, err := s.account(ctx, userID); err != nil {
+		return err
+	}
+	me, err := s.Client.Me(ctx)
+	if err != nil {
+		return err
+	}
+	item, err := s.Client.Item(ctx, newItemID)
+	if err != nil {
+		return err
+	}
+	if item.ID != newItemID || !storable(item.ID) || item.MediaType != "book" || !finite(item.Duration) || item.Duration <= 0 {
+		return store.ErrInvalidInput
+	}
+	book, err := s.Store.CatalogBookByID(ctx, userID, bookID)
+	if err != nil {
+		return err
+	}
+	peer := PeerIdentity(s.Cfg.BaseURL, me.ID)
+	l, err := s.newLink(ctx, userID, peer, book, item, "manual")
+	if err != nil {
+		return err
+	}
+	// Recheck the grant after opening the publication and resolving its work
+	if _, err := s.Store.CatalogBookByID(ctx, userID, book.ID); err != nil {
+		return err
+	}
+	if _, err := s.account(ctx, userID); err != nil {
+		return err
+	}
+	return s.Store.ReplaceAudiobookLink(ctx, userID, peer, oldItemID, oldGeneration, l, true)
 }
 
 func (s *Service) newLink(ctx context.Context, userID, peer string, book store.CatalogBook, item Item, source string) (store.AudiobookLink, error) {

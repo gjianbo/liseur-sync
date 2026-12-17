@@ -8,7 +8,7 @@
 // is fetched until the player is used, so looking at a book does not
 // mint a credential.
 
-import { seekScrubber } from "./audio-seek.js";
+import { recordingClock, seekScrubber } from "./audio-seek.js";
 import { installMediaSession } from "./audio-media-session.js";
 import { readerAuth } from "./reader-auth.js";
 import { openSession, resolveListeningCheckpointFraction, resolveSessionEndFraction } from "./reader-session.js";
@@ -77,10 +77,10 @@ export function bookAt(mapping, t) {
   for (let i = 0; i < segs.length; i++) {
     const s = segs[i];
     const last = i === segs.length - 1;
-    if (t >= s.a0 && (t < s.a1 || (last && t <= s.a1 + 1))) {
+    if (t >= s.a0 && (t < s.a1 || (!mapping.transcribed && last && t <= s.a1 + 1))) {
       const at = Math.min(t, s.a1);
       let p = s.a1 > s.a0 ? s.b0 + ((at - s.a0) / (s.a1 - s.a0)) * (s.b1 - s.b0) : s.b0;
-      if (!mapping.full_narrative) p = Math.min(p, 0.998);
+      if (!mapping.full_narrative && !mapping.transcribed) p = Math.min(p, 0.998);
       return p;
     }
   }
@@ -116,12 +116,14 @@ function player(section) {
   const seek = $("reader-audio-seek");
   const rateSelect = $("reader-audio-rate");
   const chapterSelect = $("reader-audio-chapters");
-  const status = $("reader-audio-stt-status");
+  const status = $("reader-audio-status");
   const chapters = chapterSelect
     ? [...chapterSelect.options].map((o) => ({ start: Number(o.value), title: o.textContent.replace(/^[\d:]+ · /, "") }))
     : [];
   const starts = chapters.map((c) => c.start);
   const knownDuration = Number(section.dataset.duration) || 0;
+  const playhead = recordingClock(audio);
+  if (section.dataset.split) playhead.load(audio.src, starts, knownDuration);
   const say = (text) => { if (status) status.textContent = text; };
   const auth = readerAuth({
     apiBase: section.dataset.apiBase,
@@ -180,6 +182,7 @@ function player(section) {
   };
 
   const prepare = () => prepared ??= (async () => {
+    if (section.dataset.preview) return {};
     const [infoResp, workResp] = await Promise.all([
       api(path("/audio/info")),
       api(path("/resolve"), {
@@ -205,7 +208,7 @@ function player(section) {
       return;
     }
     if (!positioned && Number.isFinite(info.audio_time) && info.audio_time > 1) {
-      audio.currentTime = info.audio_time;
+      playhead.currentTime = info.audio_time;
       say(t("Resumed where you left off, at %s.", clock(info.audio_time)));
     }
     positioned = true;
@@ -215,7 +218,7 @@ function player(section) {
   // server's alignment says, filed exactly as a page turn is.
   const sync = (keepalive = false) => {
     if (syncing || !workID) return syncing;
-    const t = audio.currentTime;
+    const t = playhead.currentTime;
     if (!Number.isFinite(t) || Math.abs(t - lastSynced) < 2) return null;
     syncing = (async () => {
       try {
@@ -266,7 +269,7 @@ function player(section) {
   // alignment rather than waiting on a locate, so a sitting starts and
   // ends at the playhead and not wherever the last push landed.
   const here = () => {
-    const p = bookAt(mapping, audio.currentTime);
+    const p = bookAt(mapping, playhead.currentTime);
     if (Number.isFinite(p)) fraction = p;
     return fraction;
   };
@@ -347,7 +350,7 @@ function player(section) {
   const endSession = async () => {
     if (!session) return;
     const id = session.id;
-    const end = resolveSessionEndFraction(session, bookAt(mapping, audio.currentTime), fraction);
+    const end = resolveSessionEndFraction(session, bookAt(mapping, playhead.currentTime), fraction);
     const payload = session.close(performance.now(), new Date(), end);
     session = null;
     await settle(payload, id);
@@ -447,8 +450,8 @@ function player(section) {
 
   const skipBy = (by) => {
     positioned = true;
-    const end = Number.isFinite(audio.duration) ? audio.duration : Infinity;
-    audio.currentTime = Math.max(0, Math.min(end, audio.currentTime + by));
+    const end = Number.isFinite(playhead.duration) ? playhead.duration : Infinity;
+    playhead.currentTime = Math.max(0, Math.min(end, playhead.currentTime + by));
   };
   $("reader-audio-back")?.addEventListener("click", () => skipBy(-15));
   $("reader-audio-fwd")?.addEventListener("click", () => skipBy(30));
@@ -471,14 +474,14 @@ function player(section) {
     onCommit: (target) => {
       if (!Number.isFinite(target)) return;
       positioned = true;
-      audio.currentTime = target;
+      playhead.currentTime = target;
       timeline();
     },
     onCancel: () => timeline(),
   });
   const timeline = () => {
-    const cur = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
-    const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : knownDuration;
+    const cur = Number.isFinite(playhead.currentTime) ? playhead.currentTime : 0;
+    const dur = Number.isFinite(playhead.duration) && playhead.duration > 0 ? playhead.duration : knownDuration;
     const scrubbing = scrubber.isScrubbing();
     if (currentLabel && !scrubbing) currentLabel.textContent = clock(cur);
     if (durationLabel && dur > 0) durationLabel.textContent = clock(dur);
@@ -495,7 +498,7 @@ function player(section) {
 
   chapterSelect?.addEventListener("change", () => {
     positioned = true;
-    audio.currentTime = Number(chapterSelect.value);
+    playhead.currentTime = Number(chapterSelect.value);
     timeline();
     if (audio.paused) audio.play().catch(() => {});
   });
@@ -531,54 +534,6 @@ function player(section) {
   if (location.hash === "#listen") playButton?.focus();
 }
 
-// The audiobook upload: one large file, so it goes through XHR for a
-// progress bar, and answers in JSON (uploadDone) rather than a redirect.
-function uploadForm(form) {
-  const bar = form.querySelector("[data-upload-progress]");
-  const status = form.querySelector(".uploadstatus");
-  const button = form.querySelector("button[type=submit]");
-  form.addEventListener("submit", (e) => {
-    const input = form.querySelector("input[type=file]");
-    if (!input?.files?.length) return;
-    e.preventDefault();
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", form.action);
-    xhr.setRequestHeader("Accept", "application/json");
-    xhr.responseType = "json";
-    if (button) button.disabled = true;
-    if (bar) { bar.hidden = false; bar.value = 0; }
-    xhr.upload.addEventListener("progress", (ev) => {
-      if (!ev.lengthComputable) return;
-      const pct = Math.round((ev.loaded / ev.total) * 100);
-      if (bar) bar.value = pct;
-      if (status) {
-        status.textContent = pct < 100
-          ? t("Uploading… %s%%", pct)
-          : t("Checking the file and pairing it with this book…");
-      }
-    });
-    const fail = (text) => {
-      if (button) button.disabled = false;
-      if (bar) bar.hidden = true;
-      if (status) status.textContent = text;
-    };
-    xhr.addEventListener("load", () => {
-      const body = xhr.response || {};
-      if (xhr.status >= 200 && xhr.status < 300 && body.ok) {
-        const url = new URL(location.href);
-        url.search = "?notice=" + encodeURIComponent(body.notice || "audiobook added");
-        url.hash = "listen";
-        location.replace(url.href);
-        return;
-      }
-      fail(body.error || t("The upload failed (the server answered %s).", xhr.status));
-    });
-    xhr.addEventListener("error", () => fail(t("The upload was interrupted. Check your connection and try again.")));
-    xhr.send(new FormData(form));
-  });
-}
-
 if (typeof document !== "undefined") {
   document.querySelectorAll("[data-book-audio]").forEach(player);
-  document.querySelectorAll("[data-audiobook-upload]").forEach(uploadForm);
 }

@@ -1450,32 +1450,29 @@ instead, since an icon asker needs an image rather than an answer.
 
 All of these need a token with `library-read`.
 
-When a watched folder also contains a companion `.m4b` audiobook aligned
+When a watched folder also contains a companion recording aligned
 to the book (and the caller holds `user_folders` grants on both the
 book's folder and the audiobook's folder):
 
 - `GET /v1/books/{id}/audio/info` returns metadata and chapter marks under
-  `audiobook`, chapter-to-spine alignment under `mapping`, whether Whisper STT
-  refinement is configured (`stt_enabled`), and the initial `audio_time`
-  mapped from the caller's latest reading position.
+  `audiobook`, chapter or passage alignment under `mapping`, and the initial
+  `audio_time` mapped from the caller's latest reading position. When
+  `audiobook.split` is true, each chapter is one file. Times are seconds
+  from the start of the whole recording, including when using a transcript.
 - `POST /v1/books/{id}/audio/ticket` mints an HMAC-signed stream
   ticket bound to the caller's token and the audiobook's content digest,
   valid for up to 6 hours or until that token expires, whichever is sooner.
   It returns `{"stream_url": "v1/books/{id}/audio/stream/{ticket}", "expires_at": "…"}`.
 - `GET /v1/books/{id}/audio/stream/{ticket}` (and `HEAD`) streams the
-  `.m4b` (`audio/mp4`) with `Accept-Ranges: bytes` and a strong `ETag`
-  (`"<audiobook_sha>"`) for `If-Range` byte-range resumption, verifying
-  on each request that the originating token is unrevoked and folder
-  grants remain active.
+  M4B (`audio/mp4`). For split audio append `?track=0`, `?track=1` and so
+  on to the same ticket URL for MP3 (`audio/mpeg`) or OGG and Opus
+  (`audio/ogg`). Seek within a file by subtracting its chapter start.
+  Each request checks the token and grants. Byte ranges and strong
+  ETags refer to the selected file.
 - `POST /v1/books/{id}/audio/locate` maps bi-directionally between an
-  `audio_time` and a Readium `locator` / `progression`. Passing
-  `{"audio_time": 420.5, "refine_stt": true}` slices the 10 seconds of
-  audio leading up to `audio_time` (`[max(seg.a0, t - 10s), t]`), runs
-  stateless Whisper STT when configured, and matches the spoken words
-  against the mapped EPUB chapter XHTML to return the exact sentence
-  highlight (`stt_matched: true`), falling back cleanly to chapter
-  interpolation (`stt_matched: false`) when disabled, rate-limited, or
-  ambiguous.
+  `audio_time` and a Readium `locator` / `progression`. An `audio_time`
+  is interpolated through the mapped chapter, or through the transcript's
+  passage timings when `mapping.transcribed` is true.
 
 A token with `library-upload` can add an audiobook to a book that has
 none: `POST /v1/books/{id}/audiobook` with the `.m4b` in a multipart
@@ -1491,8 +1488,44 @@ progressions (`b0`, `b1`). `mapping.resources` gives each XHTML resource's
 `href`, `start`, and `end` on that same book axis. A chapter can span
 several resources, and one resource can contain several chapters, so
 resource-relative locator progression must use the resource bounds.
+When `mapping.transcribed` is true, each segment includes a verified EPUB
+`quote`. Use half-open intervals and clear the highlight in gaps without
+skipping audio. Locate returns 404 for unmapped positions.
+
 Changed EPUB bytes, audio bytes or chapter marks invalidate an alignment
 until a folder pass rebuilds it.
+
+### Native audiobook playback
+
+Use a `library-read` bearer token on every request under
+`/v1/books/{id}/audio/recordings`. Discovery returns `edition_sha256` and
+the recordings visible to that reader, local first. Each has a `source`,
+a recording `revision` and a `snapshot` covering the edition, timing map and
+track boundaries. When all playable track sizes are known, `size_bytes`
+gives their sum, excluding the transcript. Use it for download progress.
+Under `/{source}/{snapshot}`, request `/tracks/{track}`
+with a zero-based track index and HTTP Range, or `/map` for the cues.
+A stale snapshot returns 404. Rediscover before resuming. No URL needs a
+ticket. Audiobookshelf files are read through the configured account.
+Their revision uses file metadata rather than a digest of remote bytes.
+
+`normalization: 0` means audio only. For version 1, check the exact EPUB
+digest and resolve each quote at its UTF-16 offsets in NFC block text
+(whitespace collapsed, blocks separated by LF, hidden content and EPUB
+notes excluded). Resource hrefs are URL encoded. Word tuples give start
+and end offsets in that same resource followed by start and end times.
+All times are absolute milliseconds, end exclusive. Subtract the track
+start to seek within a track. Leave gaps unmarked. Use the passage alone
+when no verified word is present.
+
+Allow in-progress Audiobookshelf transcription jobs to finish before upgrading
+Sync. Job validation now includes track durations, so an older job can report
+that its pairing changed. For split recordings, Sync checks durations per
+file and uses the transcript's track boundaries and final end for playback.
+
+Older stored maps lack these offsets. Reimport a saved transcript for
+passage following or generate a new one for word timings. The EPUB and
+audio files do not change.
 
 ### Finding a book
 
@@ -2124,15 +2157,104 @@ That document names the authorization server, whose metadata is at
 
 | Scope | Tools |
 | --- | --- |
-| `mcp:library` | `search_library`, `get_book`, `list_series` |
+| `mcp:library` | `search_library`, `get_book`, `list_series`, `list_library`, `audit_library`, `inspect_covers` |
 | `mcp:reading` | `get_reading_status`, `list_currently_reading`, `list_annotations` |
 | `mcp:insights` | `get_stats_summary`, `get_work_stats`, `get_reading_calendar` |
 | `mcp:vocabulary` | `list_vocabulary` |
 | `mcp:text` | `list_chapters`, `book_outline`, `read_chapter`, `read_at`, `search_text`, `find_mentions` |
+| `mcp:library-write` | `edit_books`, `set_book_cover`, `edit_series` (also requires `mcp:library`) |
+| `mcp:external` | `lookup_metadata` and URL downloads in `set_book_cover` (also requires `mcp:library`) |
+| `mcp:audiobookshelf` | `search_audiobooks`, `link_audiobook` (requires `mcp:library` and the configured listening account) |
+| `mcp:vocabulary-write` | `edit_vocabulary` (also requires `mcp:vocabulary`) |
+| `mcp:reading-write` | `edit_reading`, `edit_annotation` (also requires `mcp:reading`) |
+| `mcp:shared-write` | `edit_shared_series` (also requires `mcp:library` and administrator status) |
+
+Editing permissions start unchecked. A refresh never adds them. Reconnect
+to request new permissions. To preview, omit `confirm`. Show the returned
+`before` and `after` to the reader. On approval repeat the arguments with
+the returned `confirm`. A changed proposal or observed state requires a
+new preview. The assistant client is responsible for obtaining approval.
+
+With Audiobookshelf enabled, use `search_audiobooks` with a `query`
+to find up to 25 unlinked recordings. Pass an `item_id` and the library
+EPUB’s `book_id` to `link_audiobook`. Check the recording and edition
+before approving progress sync. A link may still need chapter mapping
+on the book page. An existing link must be managed there.
+
+`edit_vocabulary` uses the pair `language`, `normalized` from
+`list_vocabulary`. Choose `add` with a display `word`, `edit` to change
+the spelling, definition, translation language or notes, or `delete`
+to remove the word and its reviews. Text edits preserve saved examples
+and review schedules. Adding a deleted word starts a new generation.
+
+`edit_reading` takes a `work_id` or, with library access, a `book_id`.
+Set `field` to `status`, `rating` or `review`. A status `value` of `reading`,
+`paused`, `finished`, `did_not_finish`, `want_to_read` or `automatic` leaves
+the position intact. Ratings use 2–10 half-stars and reviews take up to
+8192 bytes. Pass null to clear a rating or review. With reading editing
+enabled, `get_reading_status` by work ID also returns both fields.
+
+For `edit_annotation`, use the work ID and `action` of `create`, `edit` or
+`delete`. Create a note with `kind: "note"` and a `body`. Highlights and
+bookmarks require a locator from the reader. Edit and delete take the
+`annotation_id` from `list_annotations`. Omitted fields stay unchanged.
+
+`edit_books` accepts up to 25 books in a single transaction. Include each
+work once. The server links unopened books only on apply, using the
+native resolver. A conflicting or title-only match stops the batch.
+
+```json
+{"edits":[{"book_id":"…","fields":{"author":"Ada Lovelace","collections":"Summer\nHistory","subtitle":null}}]}
+```
+
+Fields use the [private metadata](#private-metadata-and-cover-overrides)
+format. Use null to return to the catalog value. A successful edit
+returns an `undo_id`. Send that instead of `edits` to preview a reversal,
+then confirm as usual. Another write to an affected field blocks undo.
+The server keeps up to 32 receipts per connection in memory for up to 30
+minutes. It drops the oldest receipt at 128 across all connections.
+Only the connection that made the edit can use its receipt.
+
+With library editing enabled, book details, browsing and audits reflect
+private metadata. Filter `list_library` by `query` (displayed title,
+subtitle, author or ISBN), `tag`, `genre` or `collection`. The catalog
+search index still uses the original metadata.
+
+Use `lookup_metadata` for one reader-approved ISBN or title, optionally
+with an author for title searches. Check the [Open Library](https://openlibrary.org/dev/docs/api/search)
+edition matches before copying fields into `edit_books`. Avoid bulk searches.
+
+`inspect_covers` pages eight books at a time. It flags missing covers and
+images shorter than 600 pixels on their longest edge by default. Pass
+`book_id` for one book with a thumbnail. To replace a private cover, call
+`set_book_cover` with that ID and one of `url`, `image_base64` (up to 60000
+characters) or `reset: true` to restore the catalog image. Check the
+preview thumbnail before confirming. The server fetches a URL again on
+confirmation and compares the rendered image digest.
+
+`edit_series` changes the personal layer. Use `action: "set"` with a
+`book_id` and the complete `series` array. Each entry takes a name or
+series_id and an optional position. An empty array removes the book
+from every series. Use `reset` to inherit again. With a `series_id`,
+`rename` takes a new name, `reset_name` removes the rename and `reorder`
+takes an array called `order` containing book_id and position pairs.
+`edit_shared_series` changes the shared layer and also supports `merge`
+into another series by ID and `split` by folder_id into a new name.
+These two operations affect the whole library and cannot be undone by
+resetting a personal claim.
+
+`list_library` pages active books across granted folders, newest first.
+Repeat the same filters with `cursor` set to `next_cursor` until it is
+absent, even after an empty page. Each call scans at most 100 books.
+Filter by language, publication year, format, a missing metadata field
+or exact status (requires `mcp:reading`). An unopened book is
+`ready_to_read`. `audit_library` checks the same catalog for identical
+files by digest, possible alternate editions by title and author, and
+series numbering issues. Gaps assume whole volumes starting at one.
+Review suggestions before acting. Restart pagination after edits.
 
 `tools/list` returns only the tools the connection's scopes allow, and
-each tool returns `structuredContent` alongside its text. Every tool is
-read-only. Highlights in `mcp:reading` and example sentences in
+each tool returns `structuredContent` alongside its text. Highlights in `mcp:reading` and example sentences in
 `mcp:vocabulary` may contain book excerpts independently of `mcp:text`.
 
 `get_reading_calendar` returns a decimal-string `stats_revision`; combine
@@ -2227,8 +2349,8 @@ their receipts. They have no effect on positions, sessions or reading status.
 
 ## Private metadata and cover overrides
 
-`GET /v1/works/{id}/metadata` returns the account’s own `title`, `author`
-and `description` for a work, plus whether it has chosen a cover:
+`GET /v1/works/{id}/metadata` returns the account’s private metadata
+for a work, plus whether it has chosen a cover:
 
 ```json
 {
@@ -2254,10 +2376,12 @@ evaluation:
 {"write_id":"device-work-title-revision","writer_id":"installation-id","revision":42,"field":"title","value":"Dune"}
 ```
 
-`field` is `title`, `author` or `description`. Values are UTF-8 without NUL,
-at most 512 bytes for `title` and `author` and 16384 for `description`.
-`null` clears the field, which removes the row; `""` is a value somebody
-typed and is kept. The write-id, `writer_id`, `revision`, superseding and
+Text is UTF-8 without NUL. The limit for `title`, `author`, `subtitle`,
+`publisher`, `published_date`, `language` and `isbn` is 512 bytes. For
+`description`, `tags`, `genres` and `collections` it is 16384 bytes.
+Separate multiple tags, genres, collections and languages with newlines.
+`null` clears the field but keeps its change marker in `heads`.
+An empty string is kept. The write-id, `writer_id`, `revision`, superseding and
 idempotency rules are exactly the ones above for ratings and reviews:
 replay a persisted request until acknowledged, let a newer revision from
 the same writer win, and expect 409 for a reused ID with different content.

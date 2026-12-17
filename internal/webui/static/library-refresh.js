@@ -32,6 +32,31 @@ const t = globalThis.liseurT ?? ((key) => key);
 const indicator = pullIndicator(document.getElementById("pull-indicator"));
 const account = document.body?.dataset.offlineAccount || "";
 
+// On phones the search moves above the shelf and Browse joins the main
+// navigation. The shelf panels ship with popover in the markup so desktop
+// renders in its final shape without waiting for this module.
+const phone = window.matchMedia("(max-width: 38em)");
+function layoutLibrary() {
+  const bar = document.querySelector(".shelfbar");
+  if (!bar || !("popover" in bar)) return;
+  const search = document.querySelector(".searchform");
+  const browse = document.getElementById("shelf-browse");
+  if (phone.matches) {
+    if (search && search.parentElement !== bar) bar.prepend(search);
+    browse.removeAttribute("popover");
+    document.querySelector("#sections nav").after(browse);
+  } else {
+    const controls = document.querySelector(".librarycontrols");
+    if (search && search.parentElement !== controls) controls.prepend(search);
+    const tabs = bar.querySelector(".shelftabs");
+    if (browse.parentElement !== tabs) tabs.append(browse);
+    if (!browse.hasAttribute("popover")) browse.setAttribute("popover", "");
+  }
+  document.getElementById("resume-links")?.toggleAttribute("popover", phone.matches);
+}
+layoutLibrary();
+phone.addEventListener("change", layoutLibrary);
+
 // The offline machinery is a large module that opens a database. A
 // reader whose deployment has no offline shelf should not pay for it to
 // refresh a page, so it is fetched only when there is an account whose
@@ -146,12 +171,15 @@ async function redraw() {
     }
     throw new Error(t("The shelf could not be refreshed."));
   }
+  // The phone menu lives outside the region we replace.
+  document.querySelector("#sections #shelf-browse")?.remove();
   target.replaceWith(document.adoptNode(fresh));
+  layoutLibrary();
   // The new markup carries the reveal sentinel and the rest of the
   // page's own attributes; without this they are inert markup.
   window.htmx?.process?.(document.querySelector("#content"));
-  if (refocus) document.querySelector(`#content ${refocus}`)?.focus?.({ preventScroll: true });
   reveal();
+  if (refocus) document.querySelector(`#content ${refocus}`)?.focus?.({ preventScroll: true });
 }
 
 const runner = refreshRunner({

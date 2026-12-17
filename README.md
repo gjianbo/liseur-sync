@@ -44,7 +44,9 @@ LiseurSync keeps books, reading positions, and reading statistics together acros
 - Sync highlights, notes, bookmarks, and reading preferences with supported readers.
 - Read EPUBs in the browser, or [save them for offline reading](https://chmouel.github.io/liseur-sync/ipad/) and sync when back online.
 - Play audiobooks stored beside EPUBs. The page follows the narration, with optional sentence highlighting.
-- Follow listening from [Audiobookshelf](docs/deployment.md#following-an-audiobook-on-audiobookshelf).
+- Play M4Bs and [folders of MP3, OGG or Opus tracks](docs/deployment.md#local-audiobooks) alongside an EPUB.
+- Generate or upload [transcripts](docs/deployment.md#audiobook-transcripts) for local audiobooks and Audiobookshelf recordings. The library’s **Transcribed** filter shows books with saved transcripts across your folders.
+- Sync reading and listening progress by percentage with [Audiobookshelf](docs/deployment.md#following-an-audiobook-on-audiobookshelf).
 - Switch between EPUBs and [Spotify audiobooks](docs/deployment.md#resuming-an-ebook-from-spotify) with hourly sync and manual alignment.
 - Save vocabulary words and sync their reviews across devices.
 - Track reading time, sessions, streaks, reading speed, and daily activity.
@@ -55,7 +57,7 @@ LiseurSync keeps books, reading positions, and reading statistics together acros
 
 - [Liseur on Android](https://chmouel.github.io/liseur-sync/liseur/), [KOReader](https://chmouel.github.io/liseur-sync/koreader/), [CrossPoint](https://chmouel.github.io/liseur-sync/crosspoint/), and the built-in web reader.
 - Device setup for KOReader and CrossPoint from the web interface.
-- An optional [MCP connection for ChatGPT and other assistants](https://chmouel.github.io/liseur-sync/assistants/) to ask about books, characters, reading progress, highlights, and vocabulary. Access is read-only and controlled by the reader.
+- An optional [MCP connection for ChatGPT and other assistants](https://chmouel.github.io/liseur-sync/assistants/) to ask about books, characters, reading progress, highlights, and vocabulary. Readers can also opt in to library editing.
 - A [REST API](docs/openapi.yaml) for other clients.
 
 ## Readers
@@ -74,7 +76,7 @@ For CrossPoint, the Devices page provides a pairing code for positions, an OPDS 
 
 ## Install
 
-The installer works with Docker and rootless Podman. It starts the server and helps create the first account.
+You need Docker. The installer asks for your books folder, starts the server with audiobook transcription, and creates your account with those books already in the library.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/chmouel/liseur-sync/main/scripts/install.sh | bash
@@ -90,7 +92,7 @@ docker compose --profile sqlite up -d
 
 Use `--profile postgres` for bundled PostgreSQL or `--profile external` for an existing PostgreSQL server. See the [deployment guide](docs/deployment.md) for configuration, TLS, storage, and backups.
 
-Once the server is running, open `/ui/` to create the first account and add a folder of books. Folders are read-only until you explicitly enable uploads.
+With Compose directly, open `/ui/` to create the first account and add a folder of books. Folders are read-only until you explicitly enable uploads.
 
 ## Build from source
 

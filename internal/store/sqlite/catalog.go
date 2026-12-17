@@ -213,16 +213,49 @@ func (s *Store) listCatalogBooks(
 	if _, err := s.FolderByID(ctx, viewerID, folderID); err != nil {
 		return nil, err
 	}
-	if limit <= 0 {
-		limit = 50
-	}
 	query := `SELECT ` + bookColumns + ` FROM books b
 		 WHERE b.folder_id = ? AND b.status = 'active'`
 	args := []any{folderID}
 	if playableOnly {
-		clause, clauseArgs := playableAudiobookClause(viewerID)
+		clause, clauseArgs := playableAudiobookClause(viewerID, false, false)
 		query += ` AND ` + clause
 		args = append(args, clauseArgs...)
+	}
+	return s.pageCatalogBooks(ctx, query, args, cursor, limit, ascending)
+}
+
+func (s *Store) ListTranscribedCatalogBooks(
+	ctx context.Context, viewerID, folderID string, cursor *store.CatalogBookCursor, limit int, ascending, includeShelf bool,
+) ([]store.CatalogBook, error) {
+	if viewerID == "" {
+		return nil, store.ErrNotFound
+	}
+	query := `SELECT ` + bookColumns + ` FROM books b
+		WHERE b.status = 'active' AND b.content_sha256 <> ''
+		  AND EXISTS (SELECT 1 FROM user_folders uf WHERE uf.folder_id = b.folder_id AND uf.user_id = ?)`
+	args := []any{viewerID}
+	if folderID != "" {
+		query += ` AND b.folder_id = ?`
+		args = append(args, folderID)
+	}
+	local, localArgs := playableAudiobookClause(viewerID, false, true)
+	query += ` AND (` + local
+	args = append(args, localArgs...)
+	if includeShelf {
+		query += ` OR EXISTS (SELECT 1 FROM audiobook_links al
+			WHERE al.book_id = b.id AND al.user_id = ? AND al.state = 'active'
+			  AND al.edition_sha = b.content_sha256
+			  AND CASE WHEN json_valid(al.mapping) THEN json_type(al.mapping, '$.transcribed') = 'true' END)`
+		args = append(args, viewerID)
+	}
+	return s.pageCatalogBooks(ctx, query+`)`, args, cursor, limit, ascending)
+}
+
+func (s *Store) pageCatalogBooks(
+	ctx context.Context, query string, args []any, cursor *store.CatalogBookCursor, limit int, ascending bool,
+) ([]store.CatalogBook, error) {
+	if limit <= 0 {
+		limit = 50
 	}
 	if cursor != nil {
 		if ascending {
@@ -614,8 +647,19 @@ func (s *Store) ResolveCatalogBookWork(
 	if err := lockWorkGraph(ctx, tx, userID); err != nil {
 		return store.WorkResolution{}, err
 	}
+	result, err := resolveCatalogBookWorkTx(ctx, tx, userID, bookID, proposed, editions, ids, confirmed, at)
+	if err != nil || len(result.ConflictingWorkIDs) > 0 || result.Confidence == "low" {
+		return result, err
+	}
+	if err := tx.Commit(); err != nil {
+		return store.WorkResolution{}, err
+	}
+	return result, nil
+}
+
+func resolveCatalogBookWorkTx(ctx context.Context, tx *sql.Tx, userID, bookID string, proposed store.Work, editions []store.Edition, ids []store.Identifier, confirmed bool, at time.Time) (store.WorkResolution, error) {
 	var folderID string
-	err = tx.QueryRowContext(ctx, `SELECT b.folder_id FROM books b
+	err := tx.QueryRowContext(ctx, `SELECT b.folder_id FROM books b
 		WHERE b.id = ? AND EXISTS (SELECT 1 FROM user_folders uf
 			WHERE uf.folder_id = b.folder_id AND uf.user_id = ?)`, bookID, userID).Scan(&folderID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -647,9 +691,6 @@ func (s *Store) ResolveCatalogBookWork(
 	if existing != result.WorkID {
 		return store.WorkResolution{}, store.ErrConflict
 	}
-	if err := tx.Commit(); err != nil {
-		return store.WorkResolution{}, err
-	}
 	return result, nil
 }
 
@@ -680,41 +721,39 @@ func scanUserBookWork(row interface{ Scan(...any) error }) (store.UserBookWork, 
 	return out, err
 }
 
-// WorksWithCatalogMappings deliberately skips the grant filter that
-// WorkBookIDs applies. It answers whether a catalog book still maps this
-// work at all, which is what decides whether the reader may delete it
-// (ADR-0024): a folder that was revoked hides the book, it does not
-// unmap it, and offering a delete the write path would refuse is worse
-// than offering none.
-func (s *Store) WorksWithCatalogMappings(
-	ctx context.Context, userID string, workIDs []string,
-) (map[string]bool, error) {
-	mapped := make(map[string]bool, len(workIDs))
-	if userID == "" || len(workIDs) == 0 {
-		return mapped, nil
-	}
-	args := make([]any, 0, len(workIDs)+1)
-	args = append(args, userID)
-	for _, id := range workIDs {
-		mapped[id] = false
-		args = append(args, id)
-	}
+func (s *Store) WorkBookLinks(ctx context.Context, userID string) (map[string]store.WorkBookLink, error) {
+	// Keep the mapping even when the grant or active book is absent.
+	// NULLS LAST puts a usable copy ahead of any hidden or missing ones.
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT DISTINCT work_id FROM user_book_works
-		 WHERE user_id = ? AND work_id IN (`+
-			strings.TrimSuffix(strings.Repeat("?,", len(args)-1), ",")+`)`, args...)
+		`SELECT ubw.work_id, COALESCE(b.id, ''), COALESCE(b.media_type, ''), b.created_at
+		 FROM user_book_works ubw
+		 LEFT JOIN user_folders uf ON uf.user_id = ubw.user_id AND uf.folder_id = ubw.folder_id
+		 LEFT JOIN books b ON b.folder_id = uf.folder_id AND b.id = ubw.book_id AND b.status = 'active'
+		 WHERE ubw.user_id = ?
+		 ORDER BY ubw.work_id, b.id NULLS LAST`, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	links := make(map[string]store.WorkBookLink)
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var workID string
+		var link store.WorkBookLink
+		var created sql.NullString
+		if err := rows.Scan(&workID, &link.BookID, &link.MediaType, &created); err != nil {
 			return nil, err
 		}
-		mapped[id] = true
+		if _, ok := links[workID]; ok {
+			continue
+		}
+		if created.Valid {
+			if link.CreatedAt, err = parseTime(created.String); err != nil {
+				return nil, err
+			}
+		}
+		links[workID] = link
 	}
-	return mapped, rows.Err()
+	return links, rows.Err()
 }
 
 func (s *Store) WorkBookIDs(ctx context.Context, userID, workID string) ([]string, error) {

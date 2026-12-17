@@ -1,5 +1,7 @@
 package postgres
 
+import "github.com/chmouel/liseur-sync/internal/store"
+
 // schema is the whole database, in one migration.
 //
 // It is a baseline rather than a history, for the reason the SQLite copy
@@ -1162,6 +1164,13 @@ ALTER TABLE user_spotify_tokens ADD COLUMN client_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE user_book_spotify ADD COLUMN sync_state TEXT NOT NULL DEFAULT '';
 `
 
+const extendedMetadata = `
+ALTER TABLE work_metadata_overrides DROP CONSTRAINT work_metadata_overrides_field_check;
+ALTER TABLE work_metadata_overrides ADD CHECK (field IN ('title', 'author', 'description', 'subtitle', 'publisher', 'published_date', 'language', 'isbn', 'tags', 'genres', 'collections'));
+ALTER TABLE metadata_override_receipts DROP CONSTRAINT metadata_override_receipts_field_check;
+ALTER TABLE metadata_override_receipts ADD CHECK (field IN ('title', 'author', 'description', 'subtitle', 'publisher', 'published_date', 'language', 'isbn', 'tags', 'genres', 'collections'));
+`
+
 var migrations = []string{
 	schema, claimRevisions, folderUploads, folderAccess, annotationSync,
 	folderBackfill, statisticsStorage, comparisonRollupEvidence,
@@ -1190,6 +1199,10 @@ var migrations = []string{
 	annotationWorkSeqIndex,
 	spotifyAudiobooks,
 	spotifySync,
+	store.AlignmentSchema,
+	store.AlignmentWindowsSchema,
+	extendedMetadata,
+	"ALTER TABLE catalog_audiobooks ADD COLUMN tracks_json TEXT NOT NULL DEFAULT '[]';",
 }
 
 // migrationsThrough returns the migrations up to but not including the
@@ -1220,6 +1233,7 @@ func migrationsThrough(name string) ([]string, bool) {
 		"crosspointSessions":       crosspointSessions,
 		"opKinds":                  opKinds,
 		"workMetadataOverrides":    workMetadataOverrides,
+		"extendedMetadata":         extendedMetadata,
 		"vocabularySync":           vocabularySync,
 		"oauthAssistants":          oauthAssistants,
 		"oauthClientGenerations":   oauthClientGenerations,

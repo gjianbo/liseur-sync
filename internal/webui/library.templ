@@ -22,12 +22,15 @@ templ libraryBody(prefix string, lang Lang, csrf string, admin bool, v LibraryVi
 	<header class="libraryhead">
 		<div class="libraryhead-row">
 			<h1>{ lang.T("Library") }</h1>
-			if v.HasGrant() && len(v.Folders) > 1 {
+			if v.HasGrant() && (len(v.Folders) > 1 || v.Filter == filterTranscribed) {
 				<form class="folderpick" method="get" action={ prefix + "library" }>
 					<label class="visually-hidden" for="folder-pick">{ lang.T("Folder") }</label>
 					<div class="folderselect-wrap">
 						<span class="folder-glyph" aria-hidden="true">@uiIcon("Folders")</span>
 						<select id="folder-pick" name="folder">
+							if v.Filter == filterTranscribed {
+								<option value="" selected?={ v.Selected == "" }>All folders</option>
+							}
 							for _, f := range v.Folders {
 								if f.Selected {
 									<option value={ f.ID } selected>{ f.Name }</option>
@@ -52,12 +55,11 @@ templ libraryBody(prefix string, lang Lang, csrf string, admin bool, v LibraryVi
 			if v.Selected != "" {
 				@searchForm(prefix, lang, SearchView{FolderID: v.Selected}, false)
 			}
-			@sortPicker(prefix, lang, v)
-			@viewToggle(prefix, lang, csrf, v.Back, v.View)
 			if v.CanUpload {
 				<button
 					type="button"
 					class="btn upload-btn"
+					aria-label="Upload"
 					data-dialog-open="upload-dialog"
 					aria-controls="upload-dialog"
 				>
@@ -103,12 +105,21 @@ templ libraryBody(prefix string, lang Lang, csrf string, admin bool, v LibraryVi
 	if v.Hero != nil {
 		@heroCard(prefix, lang, *v.Hero)
 	}
-	// The tabs over the shelf say what to show; search and ordering sit in
-	// the header. The status filters are links, so a filtered shelf is
-	// still a URL somebody can send.
 	<div class="shelfbar">
+		if v.Selected != "" {
+			@uiIcon("Search")
+		}
 		<div class="shelftabs">
-			<nav class="tabs" aria-label={ lang.T("Filter") }>
+			<button class="shelf-trigger" type="button" popovertarget="shelf-filters">
+				<span class="visually-hidden">{ lang.T("Filter by") } </span>
+				for _, c := range v.Chips {
+					if c.Active {
+						{ lang.T(c.Label) }
+					}
+				}
+				@uiIcon("ChevronDown")
+			</button>
+			<nav class="tabs" id="shelf-filters" aria-label={ lang.T("Filter") } popover="">
 				for _, c := range v.Chips {
 					if c.Active {
 						<a class="on" href={ prefix + c.URL } aria-current="true">{ lang.T(c.Label) }</a>
@@ -117,14 +128,14 @@ templ libraryBody(prefix string, lang Lang, csrf string, admin bool, v LibraryVi
 					}
 				}
 			</nav>
-			<div class="shelfextras">
-				<nav class="browselinks" aria-label={ lang.T("Browse the library") }>
-					<span class="muted">{ lang.T("Browse") }</span>
-					<a href={ prefix + "entities/series" }>{ lang.T("Series") }</a>
-					<a href={ prefix + "entities/contributors" }>{ lang.T("Contributors") }</a>
-					<a href={ prefix + "entities/tags" }>{ lang.T("Tags") }</a>
-				</nav>
-				if v.View == viewGrid {
+			<button class="shelf-trigger" type="button" popovertarget="shelf-options">
+				@uiIcon("Settings")
+				{ lang.T("Sort & view") }
+			</button>
+			<div id="shelf-options" class="shelfpanel" popover="">
+				@sortPicker(prefix, lang, v)
+				@viewToggle(prefix, lang, csrf, v.Back, v.View)
+				if v.View == viewGrid && v.Filter != filterTranscribed {
 					<form class="groupseries" method="post" action={ prefix + "preferences" }>
 						<input type="hidden" name="csrf" value={ csrf }/>
 						<input type="hidden" name="back" value={ v.Back }/>
@@ -143,6 +154,15 @@ templ libraryBody(prefix string, lang Lang, csrf string, admin bool, v LibraryVi
 					</form>
 				}
 			</div>
+			<button class="shelf-trigger" type="button" popovertarget="shelf-browse">
+				{ lang.T("Browse") }
+				@uiIcon("ChevronDown")
+			</button>
+			<nav class="browselinks" id="shelf-browse" aria-label={ lang.T("Browse the library") } popover="">
+				<a href={ prefix + "entities/series" }>{ lang.T("Series") }</a>
+				<a href={ prefix + "entities/contributors" }>{ lang.T("Contributors") }</a>
+				<a href={ prefix + "entities/tags" }>{ lang.T("Tags") }</a>
+			</nav>
 		</div>
 	</div>
 	<section class="libraryshelf" aria-label={ lang.T("Books") }>
@@ -213,6 +233,8 @@ templ libraryEmpty(lang Lang, v LibraryView) {
 			@emptyState(lang.T("Nothing unread"), lang.T("Every book here has been opened at least once."), "", "")
 		case filterAudio:
 			@emptyState(lang.T("No audiobooks yet"), lang.T("Books with an audiobook appear here. Add an .m4b from a book's page, or put one beside the book in its folder."), "", "")
+		case filterTranscribed:
+			@emptyState(lang.T("No transcribed audiobooks"), lang.T("Books with a completed transcript appear here."), "", "")
 		case filterHere:
 			if v.CatalogUnavailable() {
 				if v.ServerHasFolders {
@@ -258,20 +280,23 @@ templ heroCard(prefix string, lang Lang, row LibraryRow) {
 						<span class="pct">{ pctProgression(*row.Progression) }</span>
 					}
 					if row.LastActive != "" {
-						<span class="muted">{ lang.T("Last read %s", row.LastActive) }</span>
+						<span class="muted"><span class="last-read-label">{ lang.T("Last read") } </span>{ row.LastActive }</span>
 					}
 				</div>
 			}
-			<p class="heroactions">
+			<div class="heroactions">
 				<a class="btn primary" href={ row.href(prefix) }>{ lang.T("Resume reading") }</a>
-				if row.HasAudio {
-					<a class="btn" href={ prefix + "books/" + row.BookID + "#listen" }>{ lang.T("Listen") }</a>
-				}
-				if row.WorkID != "" {
-					<a class="quiet" href={ prefix + "works/" + row.WorkID }>{ lang.T("Reading log") }</a>
-				}
-				<a class="quiet" href={ prefix + "books/" + row.BookID }>{ lang.T("Book details") }</a>
-			</p>
+				<button class="shelf-trigger" type="button" popovertarget="resume-links" aria-label={ lang.T("More book actions") }>⋯</button>
+				<div id="resume-links" class="shelfpanel">
+					if row.HasAudio {
+						<a class="btn" href={ prefix + "books/" + row.BookID + "#listen" }>{ lang.T("Listen") }</a>
+					}
+					if row.WorkID != "" {
+						<a class="quiet" href={ prefix + "works/" + row.WorkID }>{ lang.T("Reading log") }</a>
+					}
+					<a class="quiet" href={ prefix + "books/" + row.BookID }>{ lang.T("Book details") }</a>
+				</div>
+			</div>
 		</div>
 	</section>
 }

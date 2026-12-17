@@ -1,0 +1,18 @@
+# Build context: keep it to what the Dockerfile compiles.
+.git
+.gitignore
+.openidea
+tmp/
+bin/
+dist/
+coverage.out
+node_modules/
+.env
+liseur-sync.db*
+*.db
+*.db-wal
+*.db-shm
+docs/screenshots/
+docs/site/
+.alignment
+alignment-worker/.venv

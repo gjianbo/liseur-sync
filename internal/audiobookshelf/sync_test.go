@@ -106,7 +106,7 @@ func newABSFixture(t *testing.T, bookTitles, audioTitles []string) *absFixture {
 	})
 	cfg := config.Default().Audiobookshelf
 	cfg.Enabled, cfg.Account, cfg.BaseURL = true, f.user.Name, client.BaseURL()
-	f.service = NewService(f.st, cfg, config.SpeechToTextConfig{})
+	f.service = NewService(f.st, cfg)
 	f.service.Client = client
 	f.service.loadBook = func(context.Context, store.CatalogBook) ([]BookChapter, []Resource, error) {
 		chapters, resources := evenBook(bookTitles...)
@@ -216,6 +216,32 @@ func TestPositionExchange(t *testing.T) {
 			t.Fatalf("head: %+v %v", head, err)
 		}
 	})
+}
+
+func TestPullUsesUnroundedChapterPercentage(t *testing.T) {
+	f := newABSFixture(t, []string{"Preface", "Chapter 1", "Chapter 2", "Notes"}, []string{"Chapter 1", "Chapter 2", "Credits"})
+	l := f.link(t)
+	const fraction = 0.173456789
+	f.remote(time.Now().Add(-time.Minute), (1+fraction)/3, false)
+	if report := f.pass(t); report.Pulled != 1 {
+		t.Fatal(report)
+	}
+	head, err := f.service.head(t.Context(), f.user.ID, l.WorkID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loc locator
+	if err := json.Unmarshal(head.position.LocatorJSON, &loc); err != nil {
+		t.Fatal(err)
+	}
+	want := (2 + fraction) / 4
+	if loc.Href != "c02.xhtml" || !near(loc.Locations.Progression, fraction) ||
+		!near(loc.Locations.TotalProgression, want) || !near(head.position.Progression, want) {
+		t.Fatalf("unexpected position: %+v, %v", loc, head.position.Progression)
+	}
+	if report := f.pass(t); report.Pulled != 0 || report.Pushed != 0 {
+		t.Fatalf("replayed the same position: %+v", report)
+	}
 }
 
 func TestPartialRecordingNeverCompletesEbook(t *testing.T) {
@@ -372,6 +398,23 @@ func TestSessionTraversalRetriesAfterAnInterruptedPage(t *testing.T) {
 	}
 }
 
+func TestMalformedSessionOutsideOverlapStopsWarning(t *testing.T) {
+	f := newABSFixture(t, []string{"Chapter 1"}, []string{"Chapter 1"})
+	f.link(t)
+	now := time.Now()
+	old := now.Add(-time.Hour)
+	f.sessions = []Session{
+		{ID: "latest", LibraryItemID: "item", StartedAt: now.Add(-time.Minute).UnixMilli(), UpdatedAt: now.UnixMilli(), TimeListening: 30},
+		{ID: "old", LibraryItemID: "item", StartedAt: old.Add(-time.Minute).UnixMilli(), UpdatedAt: old.UnixMilli(), TimeListening: 121},
+	}
+	if rep := f.pass(t); rep.Malformed != 1 || rep.Imported != 1 {
+		t.Fatalf("initial import: %+v", rep)
+	}
+	if rep := f.pass(t); rep.Malformed != 0 || rep.Imported != 0 {
+		t.Fatalf("historical session reported again: %+v", rep)
+	}
+}
+
 func TestFutureSessionIsRetriedAcrossRestart(t *testing.T) {
 	titles := []string{"Chapter 1", "Chapter 2"}
 	f := newABSFixture(t, titles, titles)
@@ -395,7 +438,7 @@ func TestFutureSessionIsRetriedAcrossRestart(t *testing.T) {
 	if err := f.st.UpdateAudiobookCursor(t.Context(), f.user.ID, l); err != nil {
 		t.Fatal(err)
 	}
-	restarted := NewService(f.st, f.service.Cfg, f.service.STT)
+	restarted := NewService(f.st, f.service.Cfg)
 	restarted.Client = f.service.Client
 	restarted.loadBook = f.service.loadBook
 	l = f.linked(t)
@@ -633,5 +676,54 @@ func TestFinishedAtTheSharedThreshold(t *testing.T) {
 	before := f.patches
 	if rep := f.pass(t); rep.Pushed != 0 || f.patches != before {
 		t.Fatalf("the finished mark was not recognised as agreed: %+v patches=%d", rep, f.patches)
+	}
+}
+
+func TestTranscriptExchange(t *testing.T) {
+	titles := []string{"Chapter 1", "Chapter 2", "Chapter 3"}
+	f := newABSFixture(t, titles, titles)
+	l := f.link(t)
+	l.Mapping = []byte(`{"duration":300,"transcribed":true,"resources":[{"href":"one.xhtml","start":0,"end":1}],"segments":[{"href":"one.xhtml","quote":"A timed passage","a0":20,"a1":40,"b0":0.5,"b1":0.7}]}`)
+	if err := f.st.AdjustAudiobookMapping(t.Context(), f.user.ID, l); err != nil {
+		t.Fatal(err)
+	}
+	req := AdjustmentRequest{Book: l.BookID, Item: l.ItemID, Generation: f.linked(t).Generation, Action: "offset", Points: 2}
+	if err := f.service.Adjust(t.Context(), f.user.ID, req); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("transcript offset: %v", err)
+	}
+	now := time.Now().Add(-time.Minute)
+	f.remote(now, .1, false)
+	if rep := f.pass(t); rep.Pulled != 1 {
+		t.Fatal(rep)
+	}
+	head, err := f.service.head(t.Context(), f.user.ID, l.WorkID)
+	if err != nil || !nearProgress(head.position.Progression, .6) || !strings.Contains(string(head.position.LocatorJSON), "A timed passage") {
+		t.Fatal(err, head.position)
+	}
+	f.remote(now.Add(time.Second), .3, false)
+	if rep := f.pass(t); rep.Pulled != 0 {
+		t.Fatal("unmapped audio moved reading position")
+	}
+	f.read(t, l, .55, now.Add(2*time.Second))
+	if rep := f.pass(t); rep.Pushed != 1 || math.Abs(f.progress.CurrentTime-25) > .001 {
+		t.Fatal(rep, f.progress)
+	}
+}
+
+func TestTranscriptNearEndDoesNotFinishBook(t *testing.T) {
+	titles := []string{"Chapter 1", "Chapter 2", "Chapter 3"}
+	f := newABSFixture(t, titles, titles)
+	l := f.link(t)
+	l.Mapping = []byte(`{"duration":300,"transcribed":true,"resources":[{"href":"first","start":0,"end":0.999},{"href":"last","start":0.999,"end":1}],"segments":[{"href":"last","quote":"The end.","a0":290,"a1":300,"b0":0.999,"b1":1}]}`)
+	if err := f.st.AdjustAudiobookMapping(t.Context(), f.user.ID, l); err != nil {
+		t.Fatal(err)
+	}
+	f.remote(time.Now().Add(-time.Minute), 295.0/300, false)
+	if rep := f.pass(t); rep.Pulled != 1 {
+		t.Fatal(rep)
+	}
+	head, err := f.service.head(t.Context(), f.user.ID, l.WorkID)
+	if err != nil || head.status != "reading" || math.Abs(head.position.Progression-.9995) > 1e-8 || !strings.Contains(string(head.position.LocatorJSON), `"href":"last"`) {
+		t.Fatal(err, head.status, head.position.Progression, string(head.position.LocatorJSON))
 	}
 }

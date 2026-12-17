@@ -41,7 +41,7 @@ already have.**
 ### 1.2 Non-goals
 
 - **General-purpose media hosting.** PDF, comics and fixed-layout formats
-  require separate format-specific decisions. Companion M4B audiobooks
+  require separate format-specific decisions. Companion M4Bs and [track directories](adr/0074-split-audiobooks.md)
   are supported alongside EPUBs under [ADR-0057](adr/0057-native-watched-folder-audiobooks.md).
 - **Not a merge authority.** The server stores and orders operations; it
   never decides which position wins. Conflict resolution is a client
@@ -662,16 +662,45 @@ derived from the capability credential and one in the payload is ignored.
 
 ### 7.4 Audiobookshelf
 
-Not an adapter: an egress integration, like the mirror, that follows an
-audiobook on one Audiobookshelf server. Audiobooks are synced, never
-served. A link joins an Audiobookshelf item to a work; positions cross
-through numbered chapters, only inside what the recording covers, and
-listening sessions are imported with origin `audiobookshelf`. They count
-in statistics but not in reading pace
+A link joins an Audiobookshelf item to a work. Sync converts positions
+within matched chapters or passages. A single percentage across the
+recording requires a confirmed whole-book link. Position sync never
+fetches audio. Imported sessions have origin `audiobookshelf` and count
+toward statistics but not reading pace
 ([ADR-0055](adr/0055-following-an-audiobook-on-audiobookshelf.md)).
-It is configured in the `[audiobookshelf]` section or, for the settings
-that are not operational detail, from the administration page; a saved
-change needs a restart ([ADR-0062](adr/0062-configuring-audiobookshelf-from-the-admin-page.md)).
+Configure the integration in `[audiobookshelf]` or on the administration
+page. Changes take effect on restart
+([ADR-0062](adr/0062-configuring-audiobookshelf-from-the-admin-page.md)).
+
+### 7.5 Audiobook transcripts
+
+Readers can upload a liseur-transcribe v1 file or start a job from the
+book page. Sync sends paths over a Unix socket only when its `/healthz`
+instance ID matches the HTTP server’s. Otherwise it streams the files.
+For a split local or Audiobookshelf recording, Sync sends an ordered list of
+playable tracks, either as paths or as individual multipart fields.
+Transcribe returns one timeline for the whole recording.
+
+Sync caches job IDs so it can resume polling after a restart. Before
+import it rechecks the recording and the reader’s access. A temporary
+storage failure leaves the result available for retry. Sync deletes
+the job after import or a permanent failure.
+
+The importer checks the EPUB digest and each quote at its normalized
+UTF-16 offsets. It maps those offsets to reading progress, saves the
+ordered segments and discards the raw transcript.
+
+Local timings are shared and bound to both file digests. Audiobookshelf
+timings belong to the account and link generation. The bridge checks the
+item, duration and chapter revision. It has no remote file digest.
+
+Positions interpolate within a verified passage in either direction.
+Gaps carry no position. A transcript alone cannot establish completion.
+The reader highlights the mapped quote while the local recording plays
+continuously. Native readers can stream either recording through Sync.
+The recordings API binds every range and timing map to the current
+edition, link and recording. It retains normalized UTF-16 passage offsets
+and optional aligned word intervals. See [native playback](integrating.md#native-audiobook-playback).
 
 ## 8. Security and auth
 
@@ -784,7 +813,7 @@ reuse revokes the grant, and every secret hashed. These tokens are their
 own class: `/mcp` accepts nothing else and no other route accepts them.
 Consent is a web UI page behind the cookie login and its CSRF token.
 
-Tools are read-only and scoped (`mcp:library`, `mcp:reading`,
+Reads have separate scopes (`mcp:library`, `mcp:reading`,
 `mcp:insights`, `mcp:vocabulary`, `mcp:text`). They run the same store
 reads as the native API with the grant's user ID, so reading state stays
 per user and the catalog stays bounded by folder grants. No output names
@@ -792,7 +821,8 @@ a path or carries a link that holds a credential.
 
 Book text is untrusted input to a model. It is returned as plain text
 with a notice that it quotes the book, tool descriptions never contain
-book or folder metadata, and nothing a tool can do writes. Text is
+book or folder metadata, and editing requires separate opt-in permissions
+([ADR-0073](adr/0073-assistant-edits.md)). Text is
 bounded per call and per grant per hour.
 
 

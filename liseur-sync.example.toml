@@ -179,16 +179,16 @@ timeout = "20s"
 session_overlap = "10m"
 active_days = 30
 
-# Speech-to-text pins a listening position to the sentence being read,
-# for native folder audiobooks and Audiobookshelf alike. Any
-# OpenAI-compatible transcription API works; a configured one receives
-# short slices of the audio. The Groq default stays off until it has a
-# key. Also editable from the administration page (ADR-0063).
-[speech_to_text]
+# Full-book alignment on demand. A blank URL discovers liseur-transcribe
+# on localhost or the Compose network. See Administration > Transcription.
+[transcribe]
 enabled = true
-url = "https://api.groq.com/openai/v1"
-model = "whisper-large-v3-turbo"
-# api_key = ""              # prefer LISEUR_STT_API_KEY
+url = ""
+socket = ""
+
+# [[transcribe.audiobookshelf_paths]]
+# from = "/media/audiobooks"  # path on Audiobookshelf
+# to = "/audiobooks"         # path on Sync
 
 # A read-only MCP endpoint at /mcp for ChatGPT and other assistants,
 # behind a built-in OAuth server (ADR-0069). Off by default. public_url

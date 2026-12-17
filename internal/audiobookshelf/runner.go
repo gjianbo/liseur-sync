@@ -54,6 +54,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		r.mu.Unlock()
 		log.Info("audiobookshelf server", "version", version)
 	}
+	var previous Report
 	wait := time.Duration(0)
 	for {
 		if wait > 0 {
@@ -78,14 +79,20 @@ func (r *Runner) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if err == nil {
-			err = report.FirstError
+		bad := report.firstMalformed
+		if report.Malformed > 0 && (report.Malformed != previous.Malformed || bad != previous.firstMalformed) {
+			scrub := r.Service.Client.scrub
+			log.Warn("audiobookshelf skipped malformed records", "count", report.Malformed,
+				"record", bad.kind, "item_id", scrub(bad.itemID), "session_id", scrub(bad.sessionID),
+				"reason", scrub(bad.reason))
 		}
-		if report.Malformed > 0 {
-			log.Warn("audiobookshelf skipped malformed records", "count", report.Malformed)
+		// A partial pass cannot tell us a previous rejection cleared.
+		if report.Malformed > 0 || (err == nil && report.Failed == 0) {
+			previous = report
 		}
 		r.mu.Lock()
 		r.status.LastReport = report
+		// Only a failure of the pass itself should slow unrelated books.
 		if err != nil {
 			r.status.LastError = strings.ReplaceAll(err.Error(), cfg.APIKey, "[redacted]")
 			r.status.Consecutive++
@@ -99,6 +106,11 @@ func (r *Runner) Run(ctx context.Context) error {
 		} else {
 			done := time.Now().UTC()
 			r.status.LastSuccess, r.status.LastError, r.status.Consecutive = &done, "", 0
+			if report.FirstError != nil {
+				r.status.Errors += report.Failed
+				r.status.LastError = strings.ReplaceAll(report.FirstError.Error(), cfg.APIKey, "[redacted]")
+				log.Warn("audiobookshelf item failed", "item_id", report.FirstFailedItem, "errors", report.Failed, "error", r.status.LastError)
+			}
 			wait = poll
 		}
 		r.mu.Unlock()

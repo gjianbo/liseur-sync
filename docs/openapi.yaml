@@ -48,7 +48,7 @@ tags:
   - name: opds
   - name: assistants
     description: |
-      Present only when `[mcp] enabled` is set. A read-only MCP endpoint
+      Present only when `[mcp] enabled` is set. A scoped MCP endpoint
       behind a built-in OAuth 2.1 server (ADR-0069). The authorization
       endpoint is a web UI page, `/ui/oauth/authorize`, and is not part
       of this API.
@@ -437,8 +437,11 @@ paths:
       description: |
         One JSON-RPC request or notification per POST; batches are
         refused, and GET and DELETE answer 405. Requests carrying an
-        `Origin` must match `public_url`. Every tool is read-only and
-        needs the scope named in its description. Only an assistant
+        `Origin` must match `public_url`. Editing requires separate
+        consent in addition to the corresponding read permission.
+        Online searches and cover URL downloads require separate consent.
+        Cover previews can include JPEG image content.
+        Tools advertise readOnlyHint, openWorldHint and destructiveHint. Only an assistant
         token is accepted here, and an assistant token is accepted
         nowhere else. Rate limited per grant. `book_outline` reports
         `openings_truncated` when its text allowance shortens or omits
@@ -1799,13 +1802,12 @@ paths:
       operationId: readWorkMetadata
       description: |
         Overrides are private to the authenticated account and never change
-        the shared catalog row: a title, an author, a description and a chosen
-        cover are opinion about a work, held per account beside its reading
-        state. They survive the catalog file's removal and follow a work
+        the shared catalog row. They include personal book details, tags,
+        genres, collections and cover choices. They survive the catalog file's removal and follow a work
         merge.
 
         `fields` carries one entry per overridden field and never a removal:
-        clearing a field deletes the row. `cover` is absent when no cover
+        a cleared field retains only a change marker in the response. `cover` is absent when no cover
         choice was ever recorded, and carries `sha256: null` for the tombstone
         a delete leaves behind — those two are different answers, and a client
         that has the second one should stop asking.
@@ -1849,8 +1851,9 @@ paths:
 
         `null` clears the field; a string is the new value, and `""` is a
         value somebody typed rather than a clear. Values are UTF-8 without
-        NUL, at most 512 bytes for `title` and `author` and 16384 for
-        `description`. Requires sync scope.
+        NUL. The limit is 16384 bytes for description, tags, genres and
+        collections, and 512 bytes otherwise. Separate multiple tags, genres,
+        collections and languages with newlines. Requires sync scope.
       security: [{ deviceToken: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -3639,6 +3642,105 @@ paths:
         '409': { description: Stale positions }
         '429': { description: Spotify rate limit }
         '502': { description: Spotify unavailable }
+  /v1/books/{id}/audio/recordings:
+    get:
+      tags: [library]
+      operationId: listBookAudioRecordings
+      summary: List accessible audiobook recordings and timing snapshots
+      security: [{ deviceToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Recordings with whole-recording millisecond boundaries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [edition_sha256, recordings]
+                properties:
+                  edition_sha256: { type: string }
+                  recordings:
+                    type: array
+                    items:
+                      type: object
+                      required: [source, title, revision, snapshot, duration_ms, track_starts, chapter_starts, normalization]
+                      properties:
+                        source: { type: string, enum: [local, audiobookshelf] }
+                        title: { type: string }
+                        revision: { type: string }
+                        snapshot: { type: string }
+                        duration_ms: { type: integer, format: int64 }
+                        size_bytes:
+                          type: integer
+                          format: int64
+                          minimum: 1
+                          description: Total audio bytes excluding the transcript. Omitted if any track size is unknown.
+                        track_starts: { type: array, items: { type: integer, format: int64 } }
+                        chapter_starts: { type: array, items: { type: integer, format: int64 } }
+                        normalization: { type: integer, enum: [0, 1], description: Zero means no precise map. }
+        "404": { description: Book unavailable }
+  /v1/books/{id}/audio/recordings/{source}/{snapshot}/map:
+    get:
+      tags: [library]
+      operationId: getBookAudioMap
+      summary: Read verified EPUB passages and optional aligned words
+      security: [{ deviceToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: source, in: path, required: true, schema: { type: string, enum: [local, audiobookshelf] } }
+        - { name: snapshot, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Ordered half-open passage intervals
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [href, quote, start_offset, end_offset, start_ms, end_ms, progression]
+                  properties:
+                    href: { type: string }
+                    quote: { type: string }
+                    start_offset: { type: integer }
+                    end_offset: { type: integer }
+                    start_ms: { type: integer, format: int64 }
+                    end_ms: { type: integer, format: int64 }
+                    progression: { type: number, description: Resource-relative fraction at passage start. }
+                    words:
+                      type: array
+                      description: Each tuple holds UTF-16 start and end offsets followed by absolute start and end milliseconds.
+                      items: { type: array, minItems: 4, maxItems: 4, items: { type: integer, format: int64 } }
+        "404": { description: Snapshot unavailable or no precise map }
+  /v1/books/{id}/audio/recordings/{source}/{snapshot}/tracks/{track}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: source, in: path, required: true, schema: { type: string, enum: [local, audiobookshelf] } }
+      - { name: snapshot, in: path, required: true, schema: { type: string } }
+      - { name: track, in: path, required: true, schema: { type: integer, minimum: 0 } }
+      - { name: Range, in: header, schema: { type: string } }
+    get:
+      tags: [library]
+      operationId: getBookAudioTrack
+      summary: Stream one authorized recording track
+      security: [{ deviceToken: [] }]
+      responses:
+        "200": { description: Complete audio file }
+        "206": { description: Requested bytes }
+        "400": { description: Invalid track }
+        "404": { description: Snapshot unavailable }
+        "416": { description: Invalid range }
+        "502": { description: Upstream audio unavailable }
+    head:
+      tags: [library]
+      operationId: headBookAudioTrack
+      summary: Inspect an authorized audio track
+      security: [{ deviceToken: [] }]
+      responses:
+        "200": { description: Audio metadata }
+        "206": { description: Range metadata }
+        "404": { description: Snapshot unavailable }
   /v1/books/{id}/audio/info:
     get:
       tags: [library]
@@ -3646,7 +3748,7 @@ paths:
       security: [{ deviceToken: [] }]  # requires library-read scope
       description: |
         Returns metadata, chapter marks, and the precomputed chapter-to-spine
-        alignment for the watched-folder `.m4b` audiobook linked to this book.
+        alignment for the watched-folder audiobook linked to this book.
         Requires `user_folders` grants on both the book's folder and the
         audiobook's folder. If the caller already has a reading position for
         this work, `audio_time` and `progression` report the mapped initial
@@ -3660,12 +3762,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [book_id, audiobook, stt_enabled, mapping, audio_time, progression]
+                required: [book_id, audiobook, mapping, audio_time, progression]
                 properties:
                   book_id: { type: string }
                   audiobook:
                     type: object
-                    required: [id, title, authors, narrators, series_name, duration_seconds, chapters, content_sha256]
+                    required: [id, title, authors, narrators, series_name, duration_seconds, chapters, split, content_sha256]
                     properties:
                       id: { type: string }
                       title: { type: string }
@@ -3678,6 +3780,7 @@ paths:
                       series_name: { type: string }
                       content_sha256: { type: string }
                       duration_seconds: { type: number }
+                      split: { type: boolean, description: One file per chapter. Request the zero-based track index to stream it. }
                       chapters:
                         type: array
                         items:
@@ -3687,22 +3790,23 @@ paths:
                             title: { type: string }
                             start: { type: number }
                             end: { type: number }
-                  stt_enabled: { type: boolean }
                   mapping:
                     type: object
                     required: [source, segments, resources, full_narrative]
                     properties:
                       source:
                         type: string
-                        enum: [calibre, directory, identifier, title_author]
+                        enum: [calibre, filename, directory, identifier, title_author]
                       full_narrative: { type: boolean }
+                      transcribed: { type: boolean, description: Segments are verified transcript passages with exclusive end times. }
                       segments:
                         type: array
                         items:
                           type: object
                           required: [label, a0, a1, b0, b1]
                           properties:
-                            label: { type: string, description: The audiobook's chapter title }
+                            label: { type: string, description: Chapter title or empty for a transcript passage }
+                            quote: { type: string, description: Verified EPUB text for a transcript passage }
                             title: { type: string, description: "The paired book chapter's table-of-contents title; absent from a linear mapping" }
                             a0: { type: number, description: Audio start in seconds }
                             a1: { type: number, description: Audio end in seconds }
@@ -3758,11 +3862,12 @@ paths:
   /v1/books/{id}/audio/stream/{ticket}:
     get:
       tags: [library]
-      summary: Stream a book's linked .m4b audiobook via a signed ticket
+      summary: Stream a book's linked audiobook via a signed ticket
       security: []
       description: |
-        Streams the `.m4b` file (`audio/mp4`) with `Accept-Ranges: bytes`
-        and a strong `ETag` (`"<audiobook_sha>"`) for `If-Range` resumption.
+        Streams a single M4B or one file of a split recording. Byte ranges
+        and strong ETags apply to the requested file. For split recordings
+        use the same ticket and a different track index for each chapter.
         Verifies the ticket's HMAC signature and expiration, confirms the
         originating token is still unrevoked and unexpired, and checks
         current `user_folders` grants on both the book's folder and the
@@ -3770,19 +3875,29 @@ paths:
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: ticket, in: path, required: true, schema: { type: string } }
+        - { name: track, in: query, description: Zero-based chapter index required only for split recordings., schema: { type: integer, minimum: 0 } }
         - { name: Range, in: header, required: false, schema: { type: string } }
         - { name: If-Range, in: header, required: false, schema: { type: string } }
       responses:
         "200":
-          description: Complete .m4b stream
+          description: Complete audio file
           content:
+            audio/mpeg:
+              schema: { type: string, format: binary }
+            audio/ogg:
+              schema: { type: string, format: binary }
             audio/mp4:
               schema: { type: string, format: binary }
         "206":
-          description: Partial .m4b byte range
+          description: Partial audio file
           content:
+            audio/mpeg:
+              schema: { type: string, format: binary }
+            audio/ogg:
+              schema: { type: string, format: binary }
             audio/mp4:
               schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/Error", description: "Missing or invalid track selection" }
         "401": { $ref: "#/components/responses/Error", description: "Invalid, expired, or revoked stream ticket" }
         "404": { $ref: "#/components/responses/Error", description: "Unknown book, no access, or no active linked audiobook" }
         "409": { $ref: "#/components/responses/Error", description: "The audiobook file changed on disk since it was catalogued" }
@@ -3790,13 +3905,15 @@ paths:
         "416": { $ref: "#/components/responses/Error", description: "The requested byte range is not satisfiable" }
     head:
       tags: [library]
-      summary: Probe headers for a book's linked .m4b audiobook stream
+      summary: Probe headers for a book's linked audiobook stream
       security: []
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: ticket, in: path, required: true, schema: { type: string } }
+        - { name: track, in: query, description: Zero-based chapter index required only for split recordings., schema: { type: integer, minimum: 0 } }
       responses:
         "200": { description: Stream headers }
+        "400": { $ref: "#/components/responses/Error", description: "Missing or invalid track selection" }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
@@ -3807,13 +3924,8 @@ paths:
       security: [{ deviceToken: [] }]  # requires library-read scope
       description: |
         Translates between an audio timestamp (`audio_time` → `locator`) and
-        a book position (`locator` or `progression` → `audio_time`). When
-        `refine_stt: true` is passed with `audio_time` and Whisper STT is
-        configured, slices `[max(seg.a0, t - 10s), t]` from the local `.m4b`,
-        transcribes the spoken passage, and matches it unambiguously within
-        the mapped EPUB spine document to return the exact sentence highlight;
-        falls back to chapter interpolation with `stt_matched: false` when
-        disabled, rate-limited, or ambiguous.
+        a book position (`locator` or `progression` → `audio_time`), through
+        the mapping's chapter or transcript interpolation.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
@@ -3824,7 +3936,6 @@ paths:
               type: object
               properties:
                 audio_time: { type: number, minimum: 0 }
-                refine_stt: { type: boolean, default: false }
                 progression: { type: number, minimum: 0, maximum: 1 }
                 locator: { type: object }
       responses:
@@ -3843,8 +3954,6 @@ paths:
                   progression: { type: number }
                   locator: { type: object }
                   segment: { type: object }
-                  stt_matched: { type: boolean }
-                  transcript: { type: string }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -6059,7 +6168,7 @@ components:
       type: object
       required: [field, value, write_id, updated_at]
       properties:
-        field: { type: string, enum: [title, author, description] }
+        field: { type: string, enum: [title, author, description, subtitle, publisher, published_date, language, isbn, tags, genres, collections] }
         value:
           type: string
           description: The override as the account wrote it. An empty string is a value, not a removal; a removed field has no entry here at all.
@@ -6084,9 +6193,9 @@ components:
       required: [write_id, field, value, writer_id, revision]
       properties:
         write_id: { type: string, minLength: 1, maxLength: 64 }
-        field: { type: string, enum: [title, author, description] }
+        field: { type: string, enum: [title, author, description, subtitle, publisher, published_date, language, isbn, tags, genres, collections] }
         value:
-          description: The new value, or null to clear the field. Text is UTF-8 without NUL, at most 512 bytes for `title` and `author` and 16384 for `description`.
+          description: The new value, or null to clear the field. UTF-8 without NUL. Limit 16384 bytes for description, tags, genres and collections, 512 for other fields.
           oneOf:
             - { type: "null" }
             - type: string

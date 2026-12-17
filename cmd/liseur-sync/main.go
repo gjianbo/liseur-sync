@@ -263,7 +263,8 @@ func cmdServe(args []string) error {
 	// entry gets its own worker, because each is scoped to the one
 	// account it names and keeps its own bookkeeping.
 	mirrorRunners := mirrorRunners(st, cfg)
-	absService := audiobookshelf.NewService(st, cfg.Audiobookshelf, cfg.SpeechToText)
+	absService := audiobookshelf.NewService(st, cfg.Audiobookshelf)
+	apiSrv.Audiobookshelf = absService
 	absRunner := &audiobookshelf.Runner{Service: absService, Log: slog.Default()}
 	spotifySrv, err := spotify.NewService(st, cfg.Spotify)
 	if err != nil {
@@ -288,9 +289,12 @@ func cmdServe(args []string) error {
 	}
 	apiSrv.WebUI = uiServer
 	apiSrv.Spotify = uiServer.SpotifyService
-	mux := apiSrv.Handler()
-
 	bgCtx, bgStop := context.WithCancel(context.Background())
+	defer bgStop()
+	if err := uiServer.StartTranscription(bgCtx, cache.Root()); err != nil {
+		return fmt.Errorf("start transcription: %w", err)
+	}
+	mux := apiSrv.Handler()
 	materializerDone := make(chan struct{})
 	go func() {
 		defer close(materializerDone)

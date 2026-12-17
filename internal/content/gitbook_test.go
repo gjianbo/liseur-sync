@@ -28,7 +28,7 @@ func storeFolder(t *testing.T, root string) store.Folder {
 	}
 }
 
-func digestOf(t *testing.T, body []byte) string {
+func bundleDigest(t *testing.T, body []byte) string {
 	t.Helper()
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
@@ -168,7 +168,7 @@ func TestPlaceReusesTheFileItAlreadyWrote(t *testing.T) {
 		Size:   int64(len(body)),
 		Base:   "Harness Engineering.zip",
 		Kind:   KindBundle,
-		SHA256: digestOf(t, body),
+		SHA256: bundleDigest(t, body),
 	})
 	if err != nil {
 		t.Fatalf("retry: %v", err)
@@ -202,7 +202,7 @@ func TestPlaceFindsTheNumberedCopyWhenTheNameIsFree(t *testing.T) {
 		Size:   int64(len(body)),
 		Base:   "Harness Engineering.zip",
 		Kind:   KindBundle,
-		SHA256: digestOf(t, body),
+		SHA256: bundleDigest(t, body),
 	})
 	if err != nil {
 		t.Fatalf("Place: %v", err)
@@ -223,14 +223,14 @@ func TestPlaceWritesASecondCopyWhenTheBytesDiffer(t *testing.T) {
 	if _, err := Place(t.Context(), folder, Upload{
 		Source: bytes.NewReader(first), Size: int64(len(first)),
 		Base: "Harness Engineering.zip", Kind: KindBundle,
-		SHA256: digestOf(t, first),
+		SHA256: bundleDigest(t, first),
 	}); err != nil {
 		t.Fatalf("first: %v", err)
 	}
 	relative, err := Place(t.Context(), folder, Upload{
 		Source: bytes.NewReader(second), Size: int64(len(second)),
 		Base: "Harness Engineering.zip", Kind: KindBundle,
-		SHA256: digestOf(t, second),
+		SHA256: bundleDigest(t, second),
 	})
 	if err != nil {
 		t.Fatalf("second: %v", err)

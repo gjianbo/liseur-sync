@@ -10,7 +10,7 @@ templ consentPage(prefix string, u userCtx, csrf string, v consentView) {
 templ consentBody(prefix string, lang Lang, csrf string, v consentView) {
 	@authFrame(prefix, lang) {
 		<h1>{ lang.T("Connect %s?", v.Request.Client.Name) }</h1>
-		<p class="auth-intro">{ lang.T("%s is asking to read from the account %s. It can only read. It cannot change, upload or delete anything.", v.Request.Client.Name, v.Account) }</p>
+		<p class="auth-intro">{ lang.T("%s is asking for access to %s. Editing is off by default.", v.Request.Client.Name, v.Account) }</p>
 		<dl class="consent-facts">
 			if host := v.Request.Client.Host(); host != "" {
 				<dt>{ lang.T("Application") }</dt>
@@ -28,10 +28,10 @@ templ consentBody(prefix string, lang Lang, csrf string, v consentView) {
 				<input type="hidden" name={ f.Name } value={ f.Value }/>
 			}
 			<fieldset class="consent-scopes">
-				<legend>{ lang.T("It may read") }</legend>
+				<legend>{ lang.T("Allow this assistant to access") }</legend>
 				for _, sc := range v.Scopes {
 					<label class="check consent-scope">
-						<input type="checkbox" name="grant" value={ sc.Name } checked/>
+						<input type="checkbox" name="grant" value={ sc.Name } checked?={ !sc.OptIn() }/>
 						<span>
 							<b>{ lang.T(sc.Title) }</b>
 							<span class="auth-hint">{ lang.T(sc.Description) }</span>
@@ -88,7 +88,7 @@ templ mcpEndpoint(lang Lang, url string) {
 }
 
 templ assistantsBody(prefix string, lang Lang, csrf string, v assistantsView) {
-	<p class="muted">{ lang.T("Assistants such as ChatGPT can read your library, your reading and the text of your books, if you allow them. They never get your password and can never change anything.") }</p>
+	<p class="muted">{ lang.T("Assistants such as ChatGPT can read your library, your reading and the text of your books, if you allow them. Editing requires separate permission. They never get your password.") }</p>
 	if !v.Enabled {
 		<section class="card">
 			<h2>{ lang.T("Not available") }</h2>
@@ -97,7 +97,7 @@ templ assistantsBody(prefix string, lang Lang, csrf string, v assistantsView) {
 	} else {
 		<section class="card">
 			<h2>{ lang.T("Connect an assistant") }</h2>
-			<p>{ lang.T("Add this address as a connector (also called an MCP server) in your assistant. It will send you back here to sign in and choose what it may read.") }</p>
+			<p>{ lang.T("Add this address as a connector (also called an MCP server) in your assistant. It will send you back here to sign in and choose its permissions.") }</p>
 			@mcpEndpoint(lang, v.MCPURL)
 			<p><a href="https://chmouel.github.io/liseur-sync/assistants/" target="_blank" rel="noopener">{ lang.T("How to connect ChatGPT and other assistants") }</a></p>
 		</section>
@@ -108,7 +108,7 @@ templ assistantsBody(prefix string, lang Lang, csrf string, v assistantsView) {
 			} else {
 				<table>
 					<thead>
-						<tr><th scope="col">{ lang.T("Assistant") }</th><th scope="col">{ lang.T("May read") }</th><th scope="col">{ lang.T("Connected") }</th><th scope="col">{ lang.T("Last used") }</th><th scope="col"></th></tr>
+						<tr><th scope="col">{ lang.T("Assistant") }</th><th scope="col">{ lang.T("Permissions") }</th><th scope="col">{ lang.T("Connected") }</th><th scope="col">{ lang.T("Last used") }</th><th scope="col"></th></tr>
 					</thead>
 					for _, g := range v.Grants {
 						<tr>
@@ -146,7 +146,7 @@ templ adminAssistantsBody(prefix string, lang Lang, csrf string, v adminAssistan
 	} else {
 		<section class="card">
 			<h2>{ lang.T("Endpoint") }</h2>
-			<p class="muted">{ lang.T("Readers add this address to their assistant. Only applications allowed below can ask, and each reader still decides what their own connection may read.") }</p>
+			<p class="muted">{ lang.T("Readers add this address to their assistant. Only applications allowed below can ask, and each reader still decides what their own connection may do.") }</p>
 			@mcpEndpoint(lang, v.MCPURL)
 		</section>
 		<section class="card">
@@ -235,7 +235,7 @@ templ adminAssistantsBody(prefix string, lang Lang, csrf string, v adminAssistan
 			} else {
 				<table>
 					<thead>
-						<tr><th scope="col">{ lang.T("Reader") }</th><th scope="col">{ lang.T("Assistant") }</th><th scope="col">{ lang.T("May read") }</th><th scope="col">{ lang.T("Last used") }</th><th scope="col"></th></tr>
+						<tr><th scope="col">{ lang.T("Reader") }</th><th scope="col">{ lang.T("Assistant") }</th><th scope="col">{ lang.T("Permissions") }</th><th scope="col">{ lang.T("Last used") }</th><th scope="col"></th></tr>
 					</thead>
 					for _, g := range v.Grants {
 						<tr>

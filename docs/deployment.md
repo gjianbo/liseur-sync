@@ -27,21 +27,41 @@ recover a server-wide furthest position after reinstalling.
 
 ## Install script
 
-`scripts/install.sh` automates the two most common setups: Docker
-Compose (sqlite or bundled-postgres profile) when Docker is present, and
-a rootless Podman + systemd user quadlet otherwise (it offers to install
-podman). It starts the server, waits for `/healthz`, and optionally
-creates the first user, a device token, and a kosync pairing code.
+`scripts/install.sh` sets up Docker Compose (SQLite or bundled
+PostgreSQL) in `~/.local/share/liseur-sync`. It asks for a books folder,
+how the server will be reached, and whether to run the bundled
+transcriber, then starts everything, waits for `/healthz`, creates the
+first account as an administrator, and adds the books folder to that
+account's library.
 
 ```
 curl -fsSL https://raw.githubusercontent.com/chmouel/liseur-sync/main/scripts/install.sh | bash
 ```
 
-Knobs: `LISEUR_VERSION` (image tag, default `latest`), `LISEUR_REF` (git
-ref for the fetched `compose.yaml`, default `main`),
-`LISEUR_COMPOSE_URL` (full URL override), and `--yes --db=… --runtime=…
---port=…` for non-interactive runs. The rest of this document applies
-regardless of how the server was installed.
+Its choices go in `compose.override.yaml` next to `compose.yaml`, which
+Compose merges on every command run from that directory:
+
+- The books folder is mounted at the same path in the app and the
+  transcriber, read-only unless you allowed uploads, and becomes
+  `LISEUR_FOLDER_ROOTS`. Allowing uploads only makes the mount writable:
+  tick **Accepts uploads** on the folder in the admin settings as well.
+- **Local access** publishes the port on all interfaces and sets
+  `LISEUR_INSECURE_HTTP=true`, so logging in over `http://` works on a
+  home network. **Proxy access** publishes on `127.0.0.1` only and
+  trusts `X-Forwarded-Proto` from the Compose subnet; see [TLS](#tls).
+- Declining transcription moves `liseur-transcribe` into a profile that
+  is never started.
+
+Re-running is safe: it keeps `.env`, the existing `compose.yaml` unless
+you ask for a fresh one, and the books folder from the last run.
+
+Non-interactive: `--yes --db=sqlite|postgres --port=N --books=PATH
+--access=local|proxy --no-transcribe --install-dir=PATH`. In that mode
+no account is created; sign up at `/ui/` and add the folder there.
+`LISEUR_VERSION` picks the image tag (default `latest`), `LISEUR_REF`
+the git ref `compose.yaml` comes from (default `main`), and
+`LISEUR_COMPOSE_URL` overrides that URL outright. The rest of this
+document applies however the server was installed.
 
 ## Postures
 
@@ -927,8 +947,31 @@ Administrators see job status in the overview. Only the configured reader
 sees the audiobook list.
 
 Positions follow matching chapter numbers, including a recording that
-covers only part of an ebook. The chapter preview shows coverage and
-approximate ebook anchors. The web reader follows named chapter fragments;
+covers only part of an ebook. Listening 37.25% into a matched chapter
+opens the EPUB at 37.25% of that chapter. The reverse uses the reading
+position inside the EPUB resource when available. The calculation keeps
+fractional seconds. Narration speed and pauses can shift the exact phrase.
+This sync needs no worker and sends no audio for transcription.
+
+On the book page, open **Audiobookshelf → Audio offset**. Use **+** if
+audio starts too early, or **−** if it starts too late. Choose **Save**
+to apply the correction to future syncs for this recording. **Reset**
+sets the field to zero. Save again to remove the correction.
+
+For example, +2 moves the audio 36 seconds later in a 30-minute chapter.
+The reverse conversion undoes the same correction. The offset ranges from
+−10 to +10 percentage points and fades to zero over the first and last
+12.5% so that chapter boundaries stay fixed. For a confirmed whole-book
+link, the percentage refers to the entire recording.
+
+For automatic adjustment, sync a reading position inside the chapter, then
+choose **Calibrate here**. Pause Audiobookshelf at the same passage and
+choose **Use current audio position** once the player has saved it. Only
+position exchange for this book pauses, for up to ten minutes. **Cancel**
+resumes the previous setting. Relinking clears the offset.
+
+The chapter preview shows coverage and approximate ebook anchors.
+The web reader follows named chapter fragments.
 Android currently restores the approximate position within the resource.
 A partial recording cannot mark the ebook
 finished, even if it narrates the final chapter. Finishing an ebook can
@@ -984,32 +1027,99 @@ rejections and imported listening history keyed as they already were.
 Changing the server URL or remote account starts a separate set of
 links; already imported history stays.
 
-## Speech-to-text for audiobooks
+## Local audiobooks
 
-When an audiobook position is turned into a reading position, the server
-can transcribe the few seconds just before it and match the words to the
-text, rather than interpolating within the chapter. This applies to
-audiobooks in watched folders and to Audiobookshelf alike. Any
-OpenAI-compatible transcription API works, hosted or local; the server
-sends it short slices of the audio.
+In a plain watched folder, put each recording in its own subdirectory.
+For example, place `Dune/1.mp3`, `Dune/2.mp3` and `Dune/10.mp3` beside
+`Dune.epub`. Sync plays them in numeric filename order. A single EPUB
+inside the recording directory also works. For a separate watched
+audiobook library, use `Author - Title/` or `Author/Title/` to match
+a unique EPUB by title and author. Grant the reader both folders.
 
-| Setting in `[speech_to_text]` | Environment variable | Default |
-| --- | --- | --- |
-| `enabled` | `LISEUR_STT_ENABLED` | `true` |
-| `url` | `LISEUR_STT_URL` | `https://api.groq.com/openai/v1` |
-| `api_key` | `LISEUR_STT_API_KEY` | none |
-| `model` | `LISEUR_STT_MODEL` | `whisper-large-v3-turbo` |
+Sync reads MP3, Ogg Vorbis and Ogg Opus files directly. The browser
+must support the codec. Keep all tracks for one recording on the same
+directory level. Loose tracks at the watched root are ignored. An M4B
+in the recording directory takes precedence. Calibre, uploads and OPDS
+downloads support single M4B files only.
 
-The Groq default stays off until it has a key.
+On upgrade, the first scan includes existing track directories and
+reads each track to compute its digest and duration. Existing M4Bs
+keep their file identity and take priority in automatic matching. Open **Local audio** on the book page to
+listen. When chapter numbers do not line up, playback there is
+unsynced until you add a transcript. A matched recording also plays
+in the reader with position sync.
 
-An administrator can also edit the section from
-**Settings → Administration → Speech-to-text**, under the same rules as
-the Audiobookshelf page (ADR-0063): saving it enabled first transcribes
-one second of silence and writes nothing if that fails, a blank key
-field keeps the saved key, `LISEUR_STT_API_KEY` is used but never copied
-into the file, and `LISEUR_STT_ENABLED`, `LISEUR_STT_URL` or
-`LISEUR_STT_MODEL` in the environment makes the page read-only. A saved
-change applies at the next start.
+## Audiobook transcripts
+
+On the book page, pair a local audiobook or link an Audiobookshelf recording.
+Choose **Generate transcript** to align the EPUB with the recording.
+Transcribe accepts a single M4B or up to 1,000 MP3, OGG or Opus tracks.
+Local tracks follow filename order. For Audiobookshelf, Sync skips
+excluded tracks and follows the server's playback order. Split recordings need a Transcribe server that lists
+`tracks` in its `/healthz` response.
+You can close the page while it runs. Return to the book to pause, resume
+or cancel the job. If it fails, choose **Retry** before the deadline shown
+to continue from the last saved point. Transcribe keeps paused and failed
+jobs for 24 hours. Cancelling discards the job and leaves the originals intact.
+
+To use an existing transcript, open **⋯** next to **Generate transcript**.
+The upload form appears directly when generation is unavailable.
+Choose **Upload transcript** to send a `.transcribe` file or its
+Zstandard-compressed `.zst` version. The 128 MiB limit applies before
+and after decompression.
+
+Local timings are shared. To change them, you need access to both
+folders and either admin rights or uploads enabled in both folders.
+Audiobookshelf timings belong to the linked account. Use the exact
+recording when uploading a transcript. Sync checks the duration within
+one second but cannot verify the remote audio hash.
+
+### Transcription server
+
+Compose starts [liseur-transcribe](https://github.com/chmouel/liseur-transcribe)
+by default. It downloads each language's QuartzNet model (~76 MB) on first
+use into the `transcribe-models` volume. In `.env`, set
+`LISEUR_ALLOW_DOWNLOAD=0` to disable downloads or
+`LISEUR_MODEL_DIR=/srv/models/quartznet` to mount a pre-downloaded model
+read-only. `LISEUR_TRANSCRIBE_THREADS` defaults to 2.
+
+To use another server, open **Transcription** in the admin settings.
+Save the server URL and restart Sync. Add `--scale liseur-transcribe=0` to
+`docker compose up` to skip the bundled service. Keep the server on a
+trusted network. It has no authentication or TLS.
+
+| `[transcribe]` setting | Environment variable | Default |
+|---|---|---|
+| `enabled` | `LISEUR_TRANSCRIBE_ENABLED` | `true` |
+| `url` | `LISEUR_TRANSCRIBE_URL` | localhost, then `liseur-transcribe`, on port 8765 |
+| `socket` | `LISEUR_TRANSCRIBE_SOCKET` | `$XDG_RUNTIME_DIR/liseur-transcribe.sock` or `~/.local/share/liseur-transcribe.sock` |
+| `audiobookshelf_paths` | `LISEUR_TRANSCRIBE_AUDIOBOOKSHELF_PATHS` | No mappings |
+
+Mount the library at the same path in both containers to avoid uploads.
+Sync streams the files over HTTP if the server is remote, the port is
+forwarded or the files are inaccessible.
+
+### Audiobookshelf recordings
+
+For shared files, enter one folder mapping per line in the admin form,
+for example `/media/audio => /audiobooks`. The left side is the folder
+on Audiobookshelf and the right side is its location on Sync.
+
+**Automatic** uses the most specific mapping and falls back to streaming.
+To choose a recording yourself, select **Local file or folder**. Enter
+an absolute path or choose **Browse server**. For a split recording,
+open the folder containing the tracks and choose **Use this folder**.
+Keep the same filenames, sizes and disc subfolders as in Audiobookshelf.
+Sync ignores other files. For an M4B, select the file itself. Admins can also browse the
+configured folder roots (their library folders if no roots are set)
+or enter another absolute path.
+
+**Stream from Audiobookshelf** requires download
+permission. Sync keeps the API key and streams the audio without saving
+a copy.
+
+If you used the old alignment worker, remove it and its Compose override.
+Existing M4B links and reading positions stay intact.
 
 ## Resuming an ebook from Spotify
 
@@ -1119,8 +1229,21 @@ been granted. Readers see and revoke their connections under
 **Settings → Devices & integrations → AI assistants**, and an administrator sees every
 connection on the admin page.
 
-Every tool is read-only; nothing an assistant does writes to the
-library, the reading state or the disk. An assistant with book-text access
+The extended metadata migration expands the fields allowed in private
+overrides and their write receipts. SQLite rebuilds those two tables
+inside the migration transaction. Allow space for a second copy.
+Existing fields and cover choices are preserved. Sync clients should
+tolerate additional field names before readers start using them.
+
+Online lookup is optional. It sends approved searches to Open Library
+and lets the server fetch cover URLs over HTTPS on port 443. Redirects
+must also use public HTTPS addresses. The image host sees the server’s
+IP address. Leave online lookup disabled to prevent these requests.
+
+Existing grants remain read-only. Reconnect to opt in to editing.
+Leave the extra permissions unchecked for lookup-only use. Shared series
+changes require an administrator and a separate grant. Treat book text
+and metadata as untrusted input and review proposed changes. An assistant with book-text access
 can read any chapter, including beyond the reader's position; the server
 does not enforce a spoiler boundary. Book text is limited per call
 and per connection per hour by the two `text_bytes_*` settings, and
@@ -1253,6 +1376,20 @@ Migrations run at startup under a cross-process lock. If a migration
 fails, the server refuses to start rather than run against a partially
 migrated schema. Back up before upgrades.
 
+### Speech-to-text removed
+
+Live speech-to-text is gone: the server no longer transcribes audio clips
+to pin a listening position to a sentence. A short transcript made by
+[liseur-transcribe](#audiobook-transcripts) does the same job, and better,
+for an audiobook that should follow the page. Locate still answers, from
+chapter interpolation or from the transcript's own passage timings.
+
+A configuration file that still holds `[speech_to_text]`, or the older
+`[audiobookshelf]` `stt_url`, `stt_api_key` and `stt_model` keys, still
+starts. So does an environment that still exports `LISEUR_STT_*` or
+`LISEUR_ABS_STT_*`. One warning at startup names what was ignored; the
+settings do nothing and are safe to delete.
+
 ### Assistant connections, migrations 28 and 29
 
 Migration 28 adds four empty tables for the assistant endpoint's
@@ -1268,25 +1405,6 @@ two empty tables (`user_spotify_tokens` and `user_book_spotify`) for
 per-user Spotify connections and book links. Existing libraries and
 reading state are unchanged. The `spotifySync` migration adds the client ID
 and per-pair timeline. The feature stays off until configured.
-
-### Speech-to-text moved to `[speech_to_text]`
-
-The speech-to-text settings used to sit under `[audiobookshelf]`, though
-native audiobooks use them too. They now have their own section, and a
-server still carrying the old names refuses to start and names the
-replacement for each one, rather than quietly turning transcription off:
-
-| Old | New |
-| --- | --- |
-| `[audiobookshelf]` `stt_url` | `[speech_to_text]` `url` |
-| `[audiobookshelf]` `stt_api_key` | `[speech_to_text]` `api_key` |
-| `[audiobookshelf]` `stt_model` | `[speech_to_text]` `model` |
-| `LISEUR_ABS_STT_URL` | `LISEUR_STT_URL` |
-| `LISEUR_ABS_STT_API_KEY` | `LISEUR_STT_API_KEY` |
-| `LISEUR_ABS_STT_MODEL` | `LISEUR_STT_MODEL` |
-
-The Audiobookshelf admin page refuses to save while the file still holds
-the old keys, because rewriting the section would drop them.
 
 ### Settings stay on the device, the deviceSettings migration
 
