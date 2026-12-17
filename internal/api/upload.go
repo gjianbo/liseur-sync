@@ -314,6 +314,14 @@ func (s *Server) receiveUpload(
 		return UploadResult{}, uploadErr(http.StatusUnprocessableEntity,
 			"a Markdown book goes into a plain folder, not a Calibre library")
 	}
+	if errors.Is(err, content.ErrFolderReadOnly) {
+		return UploadResult{}, uploadErr(http.StatusConflict,
+			"that folder is mounted read-only; mount it read-write to accept uploads")
+	}
+	if errors.Is(err, content.ErrFolderNotWritable) {
+		return UploadResult{}, uploadErr(http.StatusInternalServerError,
+			"the server user cannot write to that folder; check its owner and mode")
+	}
 	if errors.Is(err, calibre.ErrLocked) {
 		return UploadResult{}, uploadErr(http.StatusConflict,
 			"that Calibre library is open in Calibre; close it and try again")

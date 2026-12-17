@@ -128,8 +128,8 @@ func (r *Reconciler) reconcilePlain(
 			// forget the rest of the folder — but it does mean this pass
 			// did not see everything, so it may not conclude anything is
 			// gone.
-			r.log.Warn("skipping unreadable book",
-				"folder", folder.ID, "path", file.RelativePath, "error", err)
+			logUnreadable(r.log, "skipping unreadable book", err,
+				"folder", folder.ID, "path", file.RelativePath)
 			complete = false
 			continue
 		}
@@ -166,6 +166,19 @@ func (r *Reconciler) reconcilePlain(
 	res.Missing += abRes.Missing
 	res.Purged += abRes.Purged
 	return res, nil
+}
+
+// logUnreadable names the server's own identity when permission was what
+// stopped a read. A file another process wrote with a private mode is the
+// usual cause, and the plain "permission denied" says nothing about which
+// uid has to be allowed to read it.
+func logUnreadable(log *slog.Logger, message string, err error, attrs ...any) {
+	if errors.Is(err, os.ErrPermission) {
+		message += fmt.Sprintf(
+			": permission denied for server uid=%d gid=%d; the file must be readable by that user",
+			os.Getuid(), os.Getgid())
+	}
+	log.Warn(message, append(attrs, "error", err)...)
 }
 
 // unchanged is the stat gate. Size and modification time are what a

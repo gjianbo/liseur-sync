@@ -158,8 +158,8 @@ func (r *Reconciler) reconcileCalibre(
 				})
 				continue
 			}
-			r.log.Warn("skipping unreadable calibre book",
-				"folder", folder.ID, "calibre_id", book.ID, "error", err)
+			logUnreadable(r.log, "skipping unreadable calibre book", err,
+				"folder", folder.ID, "calibre_id", book.ID)
 			complete = false
 			continue
 		}

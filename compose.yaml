@@ -23,6 +23,13 @@
 # asked for it: a folder accepts uploads only once an administrator
 # turns it on, and the write only ever creates a file that was not
 # there. It never modifies, renames or deletes one.
+#
+# The container runs as PUID:PGID (default 65532:65532). Set both in
+# .env to the owner of your library directory when books are written by
+# another process — a NAS file manager, Calibre, a sync tool. Files it
+# creates carry that owner, and files created by those tools stay
+# readable to it; with a mismatched uid a 0600 EPUB copied in from
+# outside is skipped as unreadable until somebody chowns it.
 
 x-app: &app
   # Override with LISEUR_IMAGE for a fork's registry, e.g.
@@ -38,6 +45,7 @@ x-app: &app
   pull_policy: always
   command: ["serve"]
   restart: unless-stopped
+  user: "${PUID:-65532}:${PGID:-65532}"
   ports:
     - "127.0.0.1:8585:8585"
 
@@ -58,13 +66,13 @@ services:
       sqlite-init:
         condition: service_completed_successfully
 
-  # Named volumes are root-owned; the app runs as uid 65534. This
+  # Named volumes are root-owned; the app runs as PUID:PGID. This
   # one-shot container fixes ownership on first run.
   sqlite-init:
     image: busybox
     profiles: ["sqlite"]
     user: root
-    entrypoint: ["sh", "-c", "chown -R 65532:65532 /data && chmod 700 /data"]
+    entrypoint: ["sh", "-c", "chown -R ${PUID:-65532}:${PGID:-65532} /data && chmod 700 /data"]
     volumes:
       - sqlite-data:/data
 
@@ -127,7 +135,7 @@ services:
     image: busybox
     profiles: ["postgres", "external"]
     user: root
-    entrypoint: ["sh", "-c", "chown -R 65532:65532 /data && chmod 700 /data"]
+    entrypoint: ["sh", "-c", "chown -R ${PUID:-65532}:${PGID:-65532} /data && chmod 700 /data"]
     volumes:
       - content-data:/data
 

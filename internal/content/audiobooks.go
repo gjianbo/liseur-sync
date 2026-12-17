@@ -91,8 +91,8 @@ func (r *Reconciler) reconcilePlainAudiobooks(
 		}
 		obs, err := r.readPlainAudiobook(ctx, folder.RootPath, abFile, knownSHA)
 		if err != nil {
-			r.log.Warn("skipping unreadable audiobook",
-				"folder", folder.ID, "path", abFile.RelativePath, "error", err)
+			logUnreadable(r.log, "skipping unreadable audiobook", err,
+				"folder", folder.ID, "path", abFile.RelativePath)
 			audioComplete = false
 			continue
 		}
@@ -149,8 +149,8 @@ func (r *Reconciler) reconcileCalibreAudiobooks(
 				})
 				continue
 			}
-			r.log.Warn("skipping unreadable calibre audiobook",
-				"folder", folder.ID, "calibre_id", book.ID, "error", err)
+			logUnreadable(r.log, "skipping unreadable calibre audiobook", err,
+				"folder", folder.ID, "calibre_id", book.ID)
 			audioComplete = false
 			continue
 		}

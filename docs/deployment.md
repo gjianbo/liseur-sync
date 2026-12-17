@@ -409,6 +409,24 @@ anything below the root, so mounting it read-only makes that rule
 enforceable by the operating system rather than only by this program,
 and costs nothing.
 
+Read access means the account the server runs as. The container runs as
+`PUID:PGID` (default `65532:65532`); if books are written into the
+library by another process — a NAS file manager, Calibre, a sync tool —
+set `PUID` and `PGID` in the compose `.env` to that directory's owner
+(`stat -c '%u:%g' /srv/books` on the host). A file whose mode is `0600`
+and whose owner is some other uid is found by the sweep but cannot be
+opened: the pass logs `skipping unreadable book`, stays incomplete, and
+the book never appears until its owner or mode changes. Running the
+server as the library's owner also means uploads it creates belong to
+that same user, so the other tools can keep reading and managing them.
+When several uploaders write with different uids (WebDAV, FTP, a sync
+tool), a POSIX default ACL on the library directory is the alternative
+that does not depend on knowing every writer's uid: grant the server's
+uid read/write access to what is there and make new entries inherit it
+(`setfacl -R -m u:65532:rwX /srv/books` and
+`setfacl -R -d -m u:65532:rwX /srv/books`). The server's uid must be the
+one it actually runs as.
+
 The exception is a folder you mark as accepting uploads
 ([ADR-0023](adr/0023-uploads-land-in-a-folder.md)). That one needs
 write access, and it is opt-in twice over: an administrator turns it on

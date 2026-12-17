@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"syscall"
 	"unicode"
 
 	"github.com/chmouel/liseur-sync/internal/epub"
@@ -28,6 +29,14 @@ import (
 // uploads. It is checked at the handler edge too; having it here means
 // the guarantee does not depend on the caller remembering.
 var ErrUploadsRefused = errors.New("content: folder does not accept uploads")
+
+// ErrFolderReadOnly is a folder mounted read-only: the mount itself
+// refuses every create, before ownership or mode come into play.
+var ErrFolderReadOnly = errors.New("content: folder is mounted read-only")
+
+// ErrFolderNotWritable is a folder the server's user cannot write to.
+// Usually the host directory belongs to another uid or is mode 0555.
+var ErrFolderNotWritable = errors.New("content: folder is not writable by the server user")
 
 // ErrNameExhausted is a filename whose every collision candidate was
 // taken. It means somebody is uploading the same title repeatedly, and
@@ -224,10 +233,26 @@ func (i *Ingester) Ingest(
 	}
 	relative, err := place(ctx, folder, up)
 	if err != nil {
-		return "", err
+		return "", classifyPlaceError(err)
 	}
 	_, _ = i.rec.Reconcile(ctx, folder)
 	return relative, nil
+}
+
+// classifyPlaceError keeps the cause of a failed write distinguishable
+// at the handler edge, where a read-only mount and a permission problem
+// otherwise both collapse into one unhelpful 500.
+func classifyPlaceError(err error) error {
+	switch {
+	case errors.Is(err, ErrUploadsRefused), errors.Is(err, ErrBundleNotInCalibre):
+		return err
+	case errors.Is(err, syscall.EROFS):
+		return fmt.Errorf("%w: %w", ErrFolderReadOnly, err)
+	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM):
+		return fmt.Errorf("%w: %w", ErrFolderNotWritable, err)
+	default:
+		return err
+	}
 }
 
 // Remove deletes a book's file from its folder, the mirror of Ingest
