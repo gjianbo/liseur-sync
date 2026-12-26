@@ -15,7 +15,7 @@ import (
 func (s *Store) BooksInFolder(ctx context.Context, folderID string) ([]store.KnownBook, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, status, relative_path, size_bytes, mtime,
-		        content_sha256, partial_md5, calibre_id, cover_sha256
+		        content_sha256, partial_md5, calibre_id, cover_sha256, media_type
 		 FROM books WHERE folder_id = ? ORDER BY relative_path`, folderID)
 	if err != nil {
 		return nil, err
@@ -31,7 +31,7 @@ func (s *Store) BooksInFolder(ctx context.Context, folderID string) ([]store.Kno
 			coverSHA  sql.NullString
 		)
 		if err := rows.Scan(&b.ID, &status, &b.RelativePath, &b.SizeBytes,
-			&mtime, &b.ContentSHA256, &b.PartialMD5, &calibreID, &coverSHA); err != nil {
+			&mtime, &b.ContentSHA256, &b.PartialMD5, &calibreID, &coverSHA, &b.MediaType); err != nil {
 			return nil, err
 		}
 		b.Status = store.BookStatus(status)

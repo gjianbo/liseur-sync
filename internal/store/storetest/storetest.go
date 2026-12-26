@@ -225,6 +225,9 @@ func Run(t *testing.T, open OpenFunc) {
 	t.Run("ReconcileIdempotency", func(t *testing.T) {
 		testReconcileIdempotency(t, open)
 	})
+	t.Run("ReconcileKnownBookMediaTypes", func(t *testing.T) {
+		testReconcileKnownBookMediaTypes(t, open)
+	})
 	t.Run("ReconcileMissingAndReturning", func(t *testing.T) {
 		testReconcileMissingAndReturning(t, open)
 	})

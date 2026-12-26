@@ -1156,13 +1156,12 @@ type KnownBook struct {
 	ID            string
 	Status        BookStatus
 	RelativePath  string
+	MediaType     string
 	SizeBytes     int64
 	MTime         time.Time
 	ContentSHA256 string
-	// PartialMD5 is empty for a book catalogued before the pass
-	// computed it. A backfill fills those in; a pass on its own will
-	// not, because it recognises an unchanged file by its stat and
-	// never opens it again.
+	// PartialMD5 is empty for Markdown bundles and for older EPUB rows
+	// that still need a KOReader fingerprint backfill.
 	PartialMD5  string
 	CalibreID   *int64
 	CoverSHA256 string

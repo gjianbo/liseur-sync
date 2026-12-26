@@ -15,10 +15,11 @@ func TestABundleIsIdentifiedByItsBytesAlone(t *testing.T) {
 		ID:            "book",
 		Status:        store.BookActive,
 		ContentSHA256: "9797d5f3aabbccddeeff00112233445566778899aabbccddeeff001122334455",
+		PartialMD5:    "1234567890abcdef1234567890abcdef",
 		MediaType:     gitbook.MediaType,
 		Title:         "Harness Engineering",
 	}
-	aliases := ForCatalogBook(book, nil, "Ada Lovelace")
+	aliases := ForCatalogBook(book, []store.BookIdentifier{{Value: "legacy-identifier"}}, "Ada Lovelace")
 	if len(aliases) != 1 {
 		t.Fatalf("aliases = %+v, want only the digest", aliases)
 	}

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chmouel/liseur-sync/internal/gitbook"
 	"github.com/chmouel/liseur-sync/internal/store"
 )
 
@@ -78,6 +79,23 @@ func knownByCalibreID(t *testing.T, s store.Store, folderID string) map[int64]st
 		}
 	}
 	return out
+}
+
+func testReconcileKnownBookMediaTypes(t *testing.T, open OpenFunc) {
+	s := open(t)
+	folder := MkFolder(t, s, "known-book-media-types", store.FolderPlain)
+	now := time.Now().UTC()
+	observed := []store.ObservedBook{
+		{RelativePath: "bundle.epub", ContentSHA256: "sha-bundle", MediaType: gitbook.MediaType, MTime: now},
+		{RelativePath: "book.epub", ContentSHA256: "sha-book", MediaType: "application/epub+zip", MTime: now},
+	}
+	doReconcile(t, s, folder.ID, observed, true, now)
+	known := knownByPath(t, s, folder.ID)
+	for _, obs := range observed {
+		if got := known[obs.RelativePath].MediaType; got != obs.MediaType {
+			t.Errorf("%s: catalogued media type = %q, want %q", obs.RelativePath, got, obs.MediaType)
+		}
+	}
 }
 
 // testReconcileIdempotency covers the base case: observing the same

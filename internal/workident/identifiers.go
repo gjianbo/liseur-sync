@@ -63,6 +63,13 @@ func ForCatalogBook(
 	}
 	if book.Status == store.BookActive {
 		add("sha256", book.ContentSHA256)
+	}
+	// A bundle is identified by its bytes alone, even if an older catalog
+	// row happens to carry an EPUB fingerprint or embedded identifiers.
+	if isBundleBook(book) {
+		return out
+	}
+	if book.Status == store.BookActive {
 		// The same bytes under the name every KOReader-speaking client
 		// and peer server calls them by. It sits below the SHA-256 on
 		// purpose: it samples twelve kilobytes, so it is evidence and
@@ -72,11 +79,8 @@ func ForCatalogBook(
 	for _, id := range ids {
 		add("dc", id.Value)
 	}
-	// A bundle is identified by its bytes alone; see isBundleBook.
-	if !isBundleBook(book) {
-		if fingerprint := TitleAuthorFingerprint(book.Title, author); fingerprint != "" {
-			add("ta", fingerprint)
-		}
+	if fingerprint := TitleAuthorFingerprint(book.Title, author); fingerprint != "" {
+		add("ta", fingerprint)
 	}
 	return Order(out)
 }

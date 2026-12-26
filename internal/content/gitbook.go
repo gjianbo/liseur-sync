@@ -310,16 +310,12 @@ func looksLikeArchiveAt(rootPath, relativePath string) (bool, error) {
 func (r *Reconciler) fingerprintIfMissingFor(
 	rootPath string, prior store.KnownBook, file ScannedFile,
 ) string {
-	if isBundleName(file.RelativePath) {
+	if prior.MediaType == gitbook.MediaType || isBundleName(file.RelativePath) {
 		return ""
 	}
-	// A bundle the pass found under another name never gets a fingerprint —
-	// readObservedBook gives it none — so the exclusion has to follow the
-	// bytes and not the name. A ZIP header alone is not the answer: an EPUB
-	// is a ZIP too, and treating every archive as a bundle kept an
-	// un-fingerprinted EPUB from ever getting its KOReader fingerprint. Only
-	// a file the bundle validator accepts is a bundle. The validation runs
-	// only for a file the catalog has no fingerprint for.
+	// An older row may lack the bundle media type even when the file is
+	// a bundle under an EPUB name. Validate those bytes before backfilling:
+	// a ZIP header alone would also exclude EPUBs from fingerprinting.
 	if prior.PartialMD5 == "" && r.isBundleAt(rootPath, file.RelativePath) {
 		return ""
 	}

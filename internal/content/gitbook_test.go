@@ -460,3 +460,30 @@ func TestFingerprintBackfillDoesNotMistakeAnEPUBForABundle(t *testing.T) {
 		t.Fatalf("a bundle got a fingerprint: %q", got)
 	}
 }
+
+func TestFingerprintBackfillSkipsCataloguedBundleUnderEPUBName(t *testing.T) {
+	root := t.TempDir()
+	const name = "harness.epub"
+	bundle := bundleBytes(t, "Harness Engineering", "Ada Lovelace")
+	if err := os.WriteFile(filepath.Join(root, name), bundle, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	file := ScannedFile{RelativePath: name, SizeBytes: int64(len(bundle))}
+
+	// An older catalog row without the bundle media type still needs
+	// the byte-based fallback to avoid assigning a KOReader fingerprint.
+	r := NewReconciler(nil, ScanLimits{}, epub.DefaultLimits(), nil)
+	prior := store.KnownBook{MediaType: "application/epub+zip"}
+	if got := r.fingerprintIfMissingFor(root, prior, file); got != "" {
+		t.Fatalf("a legacy bundle got a fingerprint: %q", got)
+	}
+
+	// The current validator would reject this bundle under tighter limits
+	// and fall through to fingerprinting if the pass tried it again.
+	r.bundles = gitbook.DefaultLimits()
+	r.bundles.MaxEntries = 1
+	prior.MediaType = gitbook.MediaType
+	if got := r.fingerprintIfMissingFor(root, prior, file); got != "" {
+		t.Fatalf("a catalogued bundle fell through to fingerprinting: %q", got)
+	}
+}
