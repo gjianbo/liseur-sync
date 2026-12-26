@@ -43,8 +43,6 @@ templ adminSpotifyForm(prefix string, lang Lang, csrf string, v spotifyAdminView
 			</label>
 			<div class="muted spotify-form-note">{ lang.T("Leave blank to use") }<code>{ v.DefaultCallback }</code>{ lang.T(". Spotify requires HTTPS or a loopback IP (") }<code>127.0.0.1</code> / <code>[::1]</code>).
 			</div>
-			<label>{ lang.T("Your password") }<input name="admin_password" type="password" required autocomplete="current-password"/>
-			</label>
 			<div class="muted spotify-form-note">{ lang.T("Changes take effect immediately — no restart required.") }</div>
 			<div class="form-actions">
 				<button type="submit" class="primary">{ lang.T("Save") }</button>

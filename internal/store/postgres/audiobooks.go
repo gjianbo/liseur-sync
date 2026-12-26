@@ -14,16 +14,38 @@ import (
 	"github.com/chmouel/liseur-sync/internal/store"
 )
 
-const audiobookLinkColumns = `peer_identity, abs_item_id, work_id, book_id, edition_sha, generation, source, state,
-       confirmed_linear, mapping, mapping_key, pushed_seq, pushed_mark,
-       remote_updated_ms, sessions_watermark_ms, last_error, created_at, updated_at`
+const audiobookLinkPrefix = `peer_identity, abs_item_id, work_id, book_id, edition_sha, generation, source, state,
+       confirmed_linear, `
+const audiobookLinkSuffix = `, mapping_key, pushed_seq, pushed_mark,
+       remote_updated_ms, sessions_watermark_ms, last_error, created_at, updated_at,
+       recording_generation, recording_mapping_key`
+const audiobookLinkColumns = audiobookLinkPrefix + "mapping" + audiobookLinkSuffix
+
+func (s *Store) HasActiveAudiobookLink(ctx context.Context, userID, bookID string) (bool, error) {
+	var linked bool
+	err := s.db.QueryRowContext(ctx, q(`SELECT EXISTS (
+		SELECT 1 FROM audiobook_links l
+		JOIN books b ON b.id = l.book_id AND b.content_sha256 = l.edition_sha
+		JOIN user_folders g ON g.folder_id = b.folder_id AND g.user_id = l.user_id
+		WHERE l.user_id = ? AND l.book_id = ? AND l.state = 'active' AND b.status = 'active'
+	)`), userID, bookID).Scan(&linked)
+	return linked, err
+}
 
 func (s *Store) AudiobookLinks(ctx context.Context, userID, peer string) ([]store.AudiobookLink, error) {
 	return s.AudiobookLinksForBook(ctx, userID, peer, "")
 }
 
 func (s *Store) AudiobookLinksForBook(ctx context.Context, userID, peer, bookID string) ([]store.AudiobookLink, error) {
-	query := `SELECT ` + audiobookLinkColumns + `
+	return s.audiobookLinks(ctx, userID, peer, bookID, audiobookLinkColumns)
+}
+
+func (s *Store) AudiobookLinkHeaders(ctx context.Context, userID, peer, bookID string) ([]store.AudiobookLink, error) {
+	return s.audiobookLinks(ctx, userID, peer, bookID, audiobookLinkPrefix+"''"+audiobookLinkSuffix)
+}
+
+func (s *Store) audiobookLinks(ctx context.Context, userID, peer, bookID, columns string) ([]store.AudiobookLink, error) {
+	query := `SELECT ` + columns + `
 		   FROM audiobook_links WHERE user_id = ? AND peer_identity = ?`
 	args := []any{userID, peer}
 	if bookID != "" {
@@ -38,21 +60,39 @@ func (s *Store) AudiobookLinksForBook(ctx context.Context, userID, peer, bookID 
 	defer rows.Close()
 	var out []store.AudiobookLink
 	for rows.Next() {
-		var l store.AudiobookLink
-		var mapping, state string
-		if err := rows.Scan(&l.PeerIdentity, &l.ItemID, &l.WorkID, &l.BookID, &l.EditionSHA,
-			&l.Generation, &l.Source, &state, &l.ConfirmedLinear, &mapping, &l.MappingKey, &l.PushedSeq, &l.PushedMark,
-			&l.RemoteUpdatedMs, &l.SessionsWatermarkMs, &l.LastError, &l.CreatedAt, &l.UpdatedAt); err != nil {
+		l, err := scanAudiobookLink(rows)
+		if err != nil {
 			return nil, err
 		}
-		l.State = store.AudiobookLinkState(state)
-		if mapping != "" {
-			l.Mapping = []byte(mapping)
-		}
-		l.CreatedAt, l.UpdatedAt = l.CreatedAt.UTC(), l.UpdatedAt.UTC()
 		out = append(out, l)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) AudiobookLinkByItem(ctx context.Context, userID, peer, itemID string) (store.AudiobookLink, error) {
+	l, err := scanAudiobookLink(s.db.QueryRowContext(ctx, q(`SELECT `+audiobookLinkColumns+` FROM audiobook_links
+		WHERE user_id = ? AND peer_identity = ? AND abs_item_id = ?`), userID, peer, itemID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return l, store.ErrNotFound
+	}
+	return l, err
+}
+
+func scanAudiobookLink(row interface{ Scan(...any) error }) (store.AudiobookLink, error) {
+	var l store.AudiobookLink
+	var mapping, state string
+	if err := row.Scan(&l.PeerIdentity, &l.ItemID, &l.WorkID, &l.BookID, &l.EditionSHA,
+		&l.Generation, &l.Source, &state, &l.ConfirmedLinear, &mapping, &l.MappingKey, &l.PushedSeq, &l.PushedMark,
+		&l.RemoteUpdatedMs, &l.SessionsWatermarkMs, &l.LastError, &l.CreatedAt, &l.UpdatedAt,
+		&l.RecordingGeneration, &l.RecordingMappingKey); err != nil {
+		return l, err
+	}
+	l.State = store.AudiobookLinkState(state)
+	if mapping != "" {
+		l.Mapping = []byte(mapping)
+	}
+	l.CreatedAt, l.UpdatedAt = l.CreatedAt.UTC(), l.UpdatedAt.UTC()
+	return l, nil
 }
 
 func (s *Store) CreateAudiobookLink(ctx context.Context, userID string, l store.AudiobookLink) error {
@@ -79,13 +119,14 @@ func insertAudiobookLinkTx(ctx context.Context, tx *sql.Tx, userID string, l sto
 	if l.CreatedAt.IsZero() {
 		l.CreatedAt = now
 	}
+	generation := uuid.NewString()
 	_, err = tx.ExecContext(ctx, q(
 		`INSERT INTO audiobook_links (user_id, `+audiobookLinkColumns+`)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		userID, l.PeerIdentity, l.ItemID, l.WorkID, l.BookID, l.EditionSHA, uuid.NewString(), l.Source,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		userID, l.PeerIdentity, l.ItemID, l.WorkID, l.BookID, l.EditionSHA, generation, l.Source,
 		string(l.State), l.ConfirmedLinear, string(l.Mapping), l.MappingKey,
 		l.PushedSeq, l.PushedMark, l.RemoteUpdatedMs, l.SessionsWatermarkMs, l.LastError,
-		l.CreatedAt.UTC(), now)
+		l.CreatedAt.UTC(), now, generation, l.MappingKey)
 	if isUniqueErr(err) {
 		return store.ErrConflict
 	}
@@ -143,10 +184,10 @@ func (s *Store) UpdateAudiobookLink(ctx context.Context, userID string, l store.
 
 func (s *Store) AdjustAudiobookMapping(ctx context.Context, userID string, l store.AudiobookLink) error {
 	res, err := s.db.ExecContext(ctx, q(`UPDATE audiobook_links
- SET mapping = ?, generation = ?, updated_at = ?
+ SET mapping = ?, mapping_key = ?, generation = ?, updated_at = ?
  WHERE user_id = ? AND peer_identity = ? AND abs_item_id = ? AND book_id = ?
  AND generation = ? AND state = 'active'`),
-		string(l.Mapping), uuid.NewString(), time.Now().UTC(),
+		string(l.Mapping), l.MappingKey, uuid.NewString(), time.Now().UTC(),
 		userID, l.PeerIdentity, l.ItemID, l.BookID, l.Generation)
 	return audiobookUpdated(res, err)
 }

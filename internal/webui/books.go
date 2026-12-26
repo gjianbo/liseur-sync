@@ -143,6 +143,12 @@ func (s *Server) bookView(r *http.Request, u *store.User, bookID string) (BookVi
 	if err != nil {
 		return BookView{}, false
 	}
+	// What the reader corrected is what they see; the catalog row keeps
+	// what the last scan observed.
+	edits := s.personalEdits(r.Context(), u.ID, []string{book.ID})[book.ID]
+	if _, err := store.ApplyMetadataOverrides(&book, nil, edits); err != nil {
+		edits = nil
+	}
 	v := BookView{
 		ID: book.ID, Title: book.Title, Subtitle: book.Subtitle,
 		Description: book.Description, Publisher: book.Publisher,
@@ -196,7 +202,7 @@ func (s *Server) bookView(r *http.Request, u *store.User, bookID string) (BookVi
 	tab := r.URL.Query().Get("tab")
 	if tab == "" {
 		switch a := v.Audiobookshelf; {
-		case a != nil && (a.Generation.Running || a.Linked() && a.Item.Adjustment.Holding):
+		case a != nil && a.Generation.Running:
 			tab = "audiobookshelf"
 		case v.Audio != nil && v.Audio.CanMap && v.Audio.Generation.Running:
 			tab = "local"
@@ -209,6 +215,8 @@ func (s *Server) bookView(r *http.Request, u *store.User, bookID string) (BookVi
 	if rel, err := s.St.CatalogBookRelationsForBooks(
 		r.Context(), readerID(u), []string{book.ID},
 	); err == nil {
+		// Already validated above, so this only reaches the relations.
+		_, _ = store.ApplyMetadataOverrides(&book, &rel, edits)
 		v.Contributors, v.Authors = contributorChips(rel.Contributors[book.ID])
 		authorNames := make([]string, len(v.Authors))
 		for i, a := range v.Authors {
@@ -319,7 +327,12 @@ func contributorChips(rows []store.BookContributor) ([]ChipLink, []ChipLink) {
 		if key == "" {
 			key = c.Name
 		}
-		chip := ChipLink{Name: c.Name, URL: uiEntity("contributors", c.ContributorID)}
+		chip := ChipLink{Name: c.Name}
+		// A name the reader typed over the catalog's has no contributor
+		// page to go to: nothing in the catalog is filed under it.
+		if c.ContributorID != "" {
+			chip.URL = uiEntity("contributors", c.ContributorID)
+		}
 		if _, seen := seenContributors[key]; !seen {
 			chips = append(chips, chip)
 			seenContributors[key] = struct{}{}

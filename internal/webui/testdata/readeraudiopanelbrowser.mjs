@@ -20,11 +20,33 @@ export async function installAudioFixture(S) {
         const op = JSON.parse(init.body).ops?.find(o => o.locator);
         if (op) window.savedAudio = op;
       }
-      if (url.endsWith('/audio/info')) return json({audiobook: {id: 'browser-audio', title: 'Moby-Dick', duration_seconds: 120, chapters: [{title: 'Title Page', start: 0, end: 120}]}, audio_time: 0, mapping});
-      if (url.endsWith('/audio/ticket')) return json({stream_url: stream, expires_at: new Date(Date.now() + 3600000).toISOString()});
-      if (url.endsWith('/audio/locate')) return json({audio_time: 0});
+      const shelf = mapping.transcribed;
+      const snapshot = 'a'.repeat(64);
+      const info = shelf ? '?source=audiobookshelf' : '';
+      const pin = shelf ? info + '&snapshot=' + snapshot : '';
+      if (url.endsWith('/audio/info' + info)) {
+        if (shelf && !window.triedTranscript) {
+          window.triedTranscript = true;
+          throw new TypeError('Failed to fetch');
+        }
+        const metadata = json({audiobook: {snapshot: shelf ? snapshot : undefined, id: 'browser-audio', title: 'Moby-Dick', duration_seconds: 120, chapters: [{title: 'Title Page', start: 0, end: 120}]}, audio_time: 0, mapping});
+        if (!shelf) return metadata;
+        const bytes = new Uint8Array(await metadata.arrayBuffer());
+        const half = Math.ceil(bytes.length / 2);
+        return new Response(new ReadableStream({
+          start(controller) {
+            controller.enqueue(bytes.slice(0, half));
+            window.finishTranscript = () => {
+              controller.enqueue(bytes.slice(half));
+              controller.close();
+            };
+          },
+        }), {headers: {'X-Uncompressed-Content-Length': String(bytes.length)}});
+      }
+      if (url.endsWith('/audio/ticket' + pin)) return json({stream_url: stream, expires_at: new Date(Date.now() + 3600000).toISOString()});
+      if (url.endsWith('/audio/locate' + pin)) return json({audio_time: 0});
       const response = await original.call(this, input, init);
-      if (url.endsWith('/resolve') && response.ok) return json({...await response.json(), has_audio: true});
+      if (url.endsWith('/resolve') && response.ok) return json({...await response.json(), has_audio: !shelf, has_audiobookshelf: shelf});
       return response;
     };
   })()` });
@@ -46,10 +68,36 @@ export async function checkNarrationFollowing({ S, evalIn, waitFor, check, url, 
   })()`);
   await S('Page.navigate', { url });
   await waitFor("document.querySelector('readium-view')?.contents().some(({doc}) => doc?.body)", 'mapped chapter');
-  await waitFor("!document.getElementById('reader-audio-toggle').hidden", 'available audiobook');
-  await evalIn("document.getElementById('reader-audio-toggle').click()");
+  const headphones = "document.getElementById('reader-audio-toggle')";
+  await waitFor(`!${headphones}.hidden`, 'available audiobook');
+  if (mode === 'transcript') {
+    check('headphones appear before downloading the transcript', await evalIn("!window.triedTranscript"));
+    check('loading is visible immediately on click', await evalIn(`(() => {
+      ${headphones}.click();
+      const progress = document.getElementById('reader-audio-progress');
+      return progress.getBoundingClientRect().width > 0 && !progress.hasAttribute('value');
+    })()`));
+    await waitFor("document.getElementById('reader-status').textContent.includes('retry')", 'audiobook error');
+    check('a failed download leaves the headphones available for retry', await evalIn(`(() => {
+      const button = ${headphones};
+      const rect = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      return document.getElementById('reader-audio-loader').hidden && document.getElementById('reader-audio-bar').hidden && !button.disabled && button.contains(hit);
+    })()`));
+  }
+  await evalIn(`${headphones}.click()`);
+  if (mode === 'transcript') {
+    await waitFor("document.getElementById('reader-audio-progress').value === 50", 'half of transcript');
+    check('progress is visible during the download', await evalIn(`(() => {
+      const loader = document.getElementById('reader-audio-loader');
+      const rect = loader.getBoundingClientRect();
+      return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth && loader.textContent.includes('50%');
+    })()`));
+    await evalIn('window.finishTranscript()');
+  }
   await waitFor("!document.getElementById('reader-audio-bar').hidden && document.getElementById('reader-audio-el').readyState >= 1", 'audio metadata');
   if (mode === 'transcript') {
+    check('progress disappears when the player opens', await evalIn("document.getElementById('reader-audio-loader').hidden"));
     await evalIn(`window.player = document.getElementById('reader-audio-el');
       window.reader = document.querySelector('readium-view');
       window.spoken = () => [...reader.contents()[0].doc.defaultView.CSS.highlights.values()].flatMap(h => [...h]).map(r => r.toString()).join('');

@@ -135,6 +135,7 @@ func (s *Server) handleEntityBooks(
 		bookIDs = append(bookIDs, b.ID)
 	}
 	authors, _ := s.St.CatalogAuthorsForBooks(r.Context(), u.ID, bookIDs)
+	edits := s.personalEdits(r.Context(), readerID(u), bookIDs)
 	loc := userLoc(u)
 	v := EntityBooksView{
 		Kind:     r.PathValue("kind"),
@@ -145,8 +146,8 @@ func (s *Server) handleEntityBooks(
 	}
 	for _, b := range books {
 		v.Books = append(v.Books, BookRow{
-			ID: b.ID, Title: b.Title,
-			Author:  langOf(r).credit(authors[b.ID]),
+			ID: b.ID, Title: store.OverrideTitle(edits[b.ID], b.Title),
+			Author:  langOf(r).credit(store.OverrideAuthors(edits[b.ID], authors[b.ID])),
 			Added:   b.CreatedAt.In(loc).Format(dateFormat(langOf(r))),
 			CanGet:  b.Status == store.BookActive,
 			CanRead: bookReadable(b),

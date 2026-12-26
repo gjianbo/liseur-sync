@@ -269,7 +269,7 @@ templ heroCard(prefix string, lang Lang, row LibraryRow) {
 		</a>
 		<div class="herotext">
 			<p class="herolabel">{ lang.T("Continue reading") }</p>
-			<h2 id="resume-title"><a class="title" href={ row.href(prefix) }>{ lang.placeholder(row.Title) }</a></h2>
+			<h2 id="resume-title"><a class="title" href={ row.detailURL(prefix) }>{ lang.placeholder(row.Title) }</a></h2>
 			if row.Author != "" {
 				<p class="by">{ row.Author }</p>
 			}
@@ -286,7 +286,9 @@ templ heroCard(prefix string, lang Lang, row LibraryRow) {
 			}
 			<div class="heroactions">
 				<a class="btn primary" href={ row.href(prefix) }>{ lang.T("Resume reading") }</a>
-				<button class="shelf-trigger" type="button" popovertarget="resume-links" aria-label={ lang.T("More book actions") }>⋯</button>
+				<button class="shelf-trigger" type="button" popovertarget="resume-links" aria-label={ lang.T("More book actions") }>
+					<span class="book-action-dots" aria-hidden="true">⋯</span>
+				</button>
 				<div id="resume-links" class="shelfpanel">
 					if row.HasAudio {
 						<a class="btn" href={ prefix + "books/" + row.BookID + "#listen" }>{ lang.T("Listen") }</a>
@@ -457,7 +459,7 @@ templ libraryCard(prefix string, lang Lang, csrf string, row LibraryRow) {
 			</div>
 		}
 		<div class="caption">
-			<a class="title" href={ row.href(prefix) }>{ lang.placeholder(row.Title) }</a>
+			<a class="title" href={ row.detailURL(prefix) }>{ lang.placeholder(row.Title) }</a>
 			@bookMenu(prefix, lang, csrf, row)
 		</div>
 		if row.Author != "" {
@@ -492,7 +494,7 @@ templ audioBadge(prefix string, lang Lang, row LibraryRow) {
 templ bookMenu(prefix string, lang Lang, csrf string, row LibraryRow) {
 	<details class="bookmenu">
 		<summary title={ lang.T("More actions") } aria-label={ lang.T("More actions for %s", lang.placeholder(row.Title)) }>
-			<span aria-hidden="true">⋯</span>
+			<span class="book-action-dots" aria-hidden="true">⋯</span>
 		</summary>
 		<div class="menu">
 			if row.BookID != "" {
@@ -555,7 +557,7 @@ templ libraryTable(prefix string, lang Lang, csrf string, v LibraryView) {
 			<tr>
 				<td>
 					if row.BookID != "" {
-						<a href={ row.href(prefix) }>
+						<a href={ row.href(prefix) } aria-label={ row.hintIn(lang) }>
 							<img
 								class="cover-thumb"
 								src={ prefix + "books/" + row.BookID + "/cover?size=thumbnail" }
@@ -568,7 +570,7 @@ templ libraryTable(prefix string, lang Lang, csrf string, v LibraryView) {
 					}
 				</td>
 				<td>
-					<a href={ row.href(prefix) }>{ lang.placeholder(row.Title) }</a>
+					<a href={ row.detailURL(prefix) }>{ lang.placeholder(row.Title) }</a>
 					if row.HasAudio {
 						<a class="audio-tag" href={ prefix + "books/" + row.BookID + "#listen" } title={ lang.T("Listen to the audiobook") }>
 							@uiIcon("Audiobookshelf")

@@ -2,7 +2,7 @@ package webui
 
 templ adminAudiobookshelfBody(prefix string, lang Lang, csrf string, v audiobookshelfAdminView, flash Flash) {
 	<h2>{ lang.T("Follow audiobooks on Audiobookshelf") }</h2>
-	<p class="muted">{ lang.T("One Audiobookshelf server, one local account, one API key. Read and listened positions cross through matching chapters, and listening counts in statistics but not in measured reading pace.") }</p>
+	<p class="muted">{ lang.T("One Audiobookshelf server, one local account, one API key. A transcript syncs reading and listening positions for each linked book. Listening counts in statistics but not in measured reading pace.") }</p>
 	@adminFlash(lang, flash)
 	<section class="card">
 		<h3>{ lang.T("Status") }</h3>
@@ -92,9 +92,6 @@ templ adminAudiobookshelfForm(prefix string, lang Lang, csrf string, v audiobook
 			if v.CredentialFromEnv {
 				<p class="muted">{ lang.T("The effective key comes from") }<code>{ lang.T("LISEUR_ABS_API_KEY") }</code>{ lang.T(". It is used for the connection test and is never written to the configuration file.") }</p>
 			}
-			<label>{ lang.T("Your password") }<input name="admin_password" type="password" required autocomplete="current-password"/>
-			</label>
-			<p class="muted">{ lang.T("Re-entered to save a setting that reaches another server.") }</p>
 			<div class="form-actions">
 				<button type="submit" class="primary">{ lang.T("Save and test connection") }</button>
 			</div>

@@ -170,6 +170,7 @@ func (s *Server) librarySeriesForRows(
 		volumeIDs = append(volumeIDs, volume.BookID)
 	}
 	authors, _ := s.St.CatalogAuthorsForBooks(r.Context(), userID, volumeIDs)
+	edits := s.personalEdits(r.Context(), userID, volumeIDs)
 	playable, _ := s.St.PlayableAudiobookBookIDs(r.Context(), userID, volumeIDs, false)
 
 	groups := make(map[string]*LibrarySeries)
@@ -181,8 +182,8 @@ func (s *Server) librarySeriesForRows(
 		}
 		row := LibraryRow{
 			BookID:   volume.BookID,
-			Title:    volume.Title,
-			Author:   langOf(r).credit(authors[volume.BookID]),
+			Title:    store.OverrideTitle(edits[volume.BookID], volume.Title),
+			Author:   libraryCredit(langOf(r), edits[volume.BookID], authors[volume.BookID], byBook[volume.BookID].Work.Author),
 			Added:    volume.CreatedAt.In(loc).Format(dateFormat(langOf(r))),
 			CanGet:   true,
 			CanRead:  isEPUB(volume.MediaType),
@@ -193,9 +194,6 @@ func (s *Server) librarySeriesForRows(
 			row.Progression = ws.Progression
 			row.Pending = ws.Pending
 			row.Status = resolveReading(readings, ws.Work.ID)
-			if row.Author == "" {
-				row.Author = ws.Work.Author
-			}
 			if ws.LastActive != nil {
 				row.LastActive = ws.LastActive.In(loc).Format(dateFormatShort(langOf(r)))
 				row.lastActiveAt = ws.LastActive.Unix()

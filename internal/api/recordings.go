@@ -20,6 +20,14 @@ import (
 	"github.com/chmouel/liseur-sync/internal/store"
 )
 
+// Keep one immutable recording for repeated seeks and range requests.
+// The metadata hash includes the account, peer, link generation, edition
+// and current recording revision. Every mapping change rotates generation.
+type cachedShelfRecording struct {
+	key [sha256.Size]byte
+	rec recording
+}
+
 type recording struct {
 	Source        string  `json:"source"`
 	Title         string  `json:"title"`
@@ -30,7 +38,8 @@ type recording struct {
 	Chapters      []int64 `json:"chapter_starts"`
 	Normalization int     `json:"normalization"`
 	local         []store.CatalogAudiobook
-	item          string
+	item          *audiobookshelf.Item
+	mapping       audiomap.Mapping
 	remote        []audiobookshelf.AudioFile
 	cues          []recordingCue
 }
@@ -74,8 +83,9 @@ func audioMS(seconds float64) int64 { return int64(math.Round(seconds * 1000)) }
 func (s *Server) recording(ctx context.Context, user string, book store.CatalogBook, source string, track bool) *recording {
 	rec := &recording{Source: source}
 	var raw []byte
+	var shelf *store.AudiobookLink
 	var chapters []m4b.Chapter
-	var revision string
+	var revision, snapshotRevision string
 	switch source {
 	case "local":
 		link, ab, err := s.St.BookAudiobookByBookID(ctx, user, book.ID)
@@ -112,12 +122,17 @@ func (s *Server) recording(ctx context.Context, user string, book store.CatalogB
 		if len(rec.remote) == 0 {
 			return nil
 		}
-		rec.Title, rec.Duration, rec.item = item.Title, audioMS(item.Duration), item.ID
+		rec.Title, rec.Duration, rec.item = item.Title, audioMS(item.Duration), &item
 		revision = item.RecordingRevision()
-		rec.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{user, link.PeerIdentity, link.Generation, item.ID, link.MappingKey, revision}, "\x00"))))
+		linkRevision := func(generation, mappingKey string) string {
+			fields := []string{user, link.PeerIdentity, generation, item.ID, mappingKey, revision}
+			return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(fields, "\x00"))))
+		}
+		rec.Revision = linkRevision(link.RecordingGeneration, link.RecordingMappingKey)
+		snapshotRevision = linkRevision(link.Generation, link.MappingKey)
 		chapters = item.Chapters
 		if link.State == store.AudiobookLinkActive {
-			raw = link.Mapping
+			shelf = link
 		}
 	default:
 		return nil
@@ -142,10 +157,28 @@ func (s *Server) recording(ctx context.Context, user string, book store.CatalogB
 			elapsed += f.Duration
 		}
 	}
-	// Bind requests to the source metadata and exact stored transcript.
-	// Range requests need its digest but never need to decode the cues.
+	// Playback URLs and the transcript cache must expire on every
+	// link edit, even when the downloaded audio stays the same.
+	pinned := *rec
+	if rec.remote != nil {
+		pinned.Revision = snapshotRevision
+	}
 	h := sha256.New()
-	_ = json.NewEncoder(h).Encode([]any{1, book.ContentSHA256, rec})
+	_ = json.NewEncoder(h).Encode([]any{1, book.ContentSHA256, pinned})
+	var key [sha256.Size]byte
+	if shelf != nil {
+		key = [sha256.Size]byte(h.Sum(nil))
+		if cached := s.shelfPlayback.Load(); cached != nil && cached.key == key && (track || cached.rec.Normalization == 1) {
+			hit := cached.rec
+			hit.item, hit.remote = rec.item, rec.remote
+			return &hit
+		}
+		link, err := s.Audiobookshelf.Store.AudiobookLinkByItem(ctx, user, shelf.PeerIdentity, shelf.ItemID)
+		if err != nil || link.Generation != shelf.Generation {
+			return nil
+		}
+		raw = link.Mapping
+	}
 	h.Write(raw)
 	rec.Snapshot = fmt.Sprintf("%x", h.Sum(nil))
 	var m audiomap.Mapping
@@ -163,12 +196,22 @@ func (s *Server) recording(ctx context.Context, user string, book store.CatalogB
 		rec.cues = verifiedCues(m, rec.Duration)
 		if len(rec.cues) > 0 {
 			rec.Normalization = 1
+			rec.mapping = m
 		}
 	}
 	for i, start := range rec.Starts {
 		if (i == 0 && start != 0) || (i > 0 && start <= rec.Starts[i-1]) || start >= rec.Duration {
 			return nil
 		}
+	}
+	// A cold range needs only the snapshot. Limit retained decoded data
+	// for unusually large transcripts while still caching their range checks.
+	if shelf != nil {
+		entry := &cachedShelfRecording{key: key, rec: *rec}
+		if len(raw) > 16<<20 {
+			entry.rec.mapping, entry.rec.cues, entry.rec.Normalization = audiomap.Mapping{}, nil, 0
+		}
+		s.shelfPlayback.Store(entry)
 	}
 	return rec
 }
@@ -235,32 +278,7 @@ func (s *Server) HandleRecordings(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if rec.remote != nil {
-		f := rec.remote[i]
-		resp, err := s.Audiobookshelf.Client.OpenAudio(ctx, rec.item, f.Ino, r.Header.Get("Range"))
-		if err != nil {
-			writeError(w, 502, "audio unavailable")
-			return
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode == 416 {
-			w.Header().Set("Content-Range", resp.Header.Get("Content-Range"))
-			writeError(w, 416, "invalid audio range")
-			return
-		}
-		if resp.StatusCode != 200 && resp.StatusCode != 206 {
-			writeError(w, 502, "audio unavailable")
-			return
-		}
-		for _, name := range []string{"Content-Length", "Content-Range", "Accept-Ranges"} {
-			if v := resp.Header.Get(name); v != "" {
-				w.Header().Set(name, v)
-			}
-		}
-		w.Header().Set("Content-Type", recordingType(f.Metadata.Path))
-		w.WriteHeader(resp.StatusCode)
-		if r.Method != http.MethodHead {
-			_, _ = io.Copy(w, resp.Body)
-		}
+		s.serveShelfTrack(w, r, rec, i)
 		return
 	}
 	af, ok := s.Files.(AudiobookFiles)
@@ -278,6 +296,40 @@ func (s *Server) HandleRecordings(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", recordingType(file.RelativePath))
 	w.Header().Set("ETag", strconv.Quote(file.ContentSHA256))
 	http.ServeContent(&catalogErrorWriter{ResponseWriter: w}, r, "", file.UpdatedAt.UTC(), opened)
+}
+
+func (s *Server) serveShelfTrack(w http.ResponseWriter, r *http.Request, rec *recording, i int) {
+	f := rec.remote[i]
+	// A recording snapshot cannot validate an If-Range for the file bytes.
+	byteRange := r.Header.Get("Range")
+	if r.Header.Get("If-Range") != "" {
+		byteRange = ""
+	}
+	resp, err := s.Audiobookshelf.Client.OpenAudio(r.Context(), rec.item.ID, f.Ino, byteRange)
+	if err != nil {
+		writeError(w, 502, "audio unavailable")
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 416 {
+		w.Header().Set("Content-Range", resp.Header.Get("Content-Range"))
+		writeError(w, 416, "invalid audio range")
+		return
+	}
+	if resp.StatusCode != 200 && resp.StatusCode != 206 {
+		writeError(w, 502, "audio unavailable")
+		return
+	}
+	for _, name := range []string{"Content-Length", "Content-Range", "Accept-Ranges"} {
+		if v := resp.Header.Get(name); v != "" {
+			w.Header().Set(name, v)
+		}
+	}
+	w.Header().Set("Content-Type", recordingType(f.Metadata.Path))
+	w.WriteHeader(resp.StatusCode)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, resp.Body)
+	}
 }
 
 func recordingType(name string) string {

@@ -146,6 +146,9 @@ const promptFallback = document.getElementById("reader-prompt-fallback");
 const promptFallbackText = document.getElementById("reader-prompt-fallback-text");
 const promptFallbackCopy = document.getElementById("reader-prompt-fallback-copy");
 const audioToggleBtn = document.getElementById("reader-audio-toggle");
+const audioLoader = document.getElementById("reader-audio-loader");
+const audioProgress = document.getElementById("reader-audio-progress");
+const audioProgressText = document.getElementById("reader-audio-progress-text");
 const audioBar = document.getElementById("reader-audio-bar");
 const audioEl = document.getElementById("reader-audio-el");
 const audioPlayBtn = document.getElementById("reader-audio-play");
@@ -749,6 +752,7 @@ document.addEventListener("visibilitychange", checkOfflineAccount);
 // ------------------------------------------------------------ sync
 
 let catalogHasAudio = false;
+let catalogHasAudiobookshelf = false;
 let catalogHasSpotify = false;
 
 async function resolveWork() {
@@ -772,6 +776,7 @@ async function resolveWork() {
   catalogEditionSHA = (data.identifiers || [])
     .find(id => id && id.kind === "sha256")?.value || "";
   catalogHasAudio = data.has_audio === true;
+  catalogHasAudiobookshelf = data.has_audiobookshelf === true;
   catalogHasSpotify = data.has_spotify === true;
   return data.work_id || null;
 }
@@ -5105,7 +5110,8 @@ window.addEventListener("beforeunload", () => {
     ready = !cfg.offline && !syncExpired;
     beginSession();
     if (cfg.offline) prepareOfflineSync();
-    if (!cfg.offline && ready) void probeAudiobook();
+    // Audio info can include a whole book's transcript. Fetch it on demand.
+    if (ready && audioToggleBtn) audioToggleBtn.hidden = !(catalogHasAudio || catalogHasAudiobookshelf);
     if (!cfg.offline && ready && !document.hidden) startLive();
     if (document.hidden) catchup.hide();
     if (!syncExpired && !historyStorageError) say("");
@@ -5407,6 +5413,13 @@ function resolveStreamURL(rel) {
   return new URL(rel, base).href;
 }
 
+function readerAudioURL(action) {
+  const path = "v1/books/" + encodeURIComponent(cfg.bookID) + "/audio/" + action;
+  if (action === "info") return path;
+  const snapshot = audioInfo?.audiobook?.snapshot;
+  return snapshot ? path + "?source=audiobookshelf&snapshot=" + encodeURIComponent(snapshot) : path;
+}
+
 async function mintAudioTicket(preserveState = false, forceSwap = false) {
   if (!audioEl || cfg.offline || audioTicketRefreshing) return false;
   audioTicketRefreshing = true;
@@ -5418,10 +5431,13 @@ async function mintAudioTicket(preserveState = false, forceSwap = false) {
         : 5 * 60_000;
       auth.refreshBefore?.(Math.max(5 * 60_000 + 30_000, remainingMs + 30_000));
     }
-    const resp = await api("v1/books/" + encodeURIComponent(cfg.bookID) + "/audio/ticket", {
+    // Resolve the page before selecting a track so the browser only seeks once.
+    const locator = !preserveState && here ? locatorFor(here) : null;
+    const generation = audioNavigationGeneration;
+    const resp = await api(readerAudioURL("ticket"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: "{}",
+      body: JSON.stringify(locator?.href ? { locator } : {}),
     });
     if (!resp.ok) throw new Error(t("The audiobook stream could not be opened."));
     const data = await resp.json();
@@ -5437,7 +5453,9 @@ async function mintAudioTicket(preserveState = false, forceSwap = false) {
     audioTicketExpiresMs = plan.expiresMs;
     if (plan.shouldSwapSrc) {
       const nextSrc = resolveStreamURL(data.stream_url);
-      const savedTime = preserveState ? playhead.currentTime : (Number(audioInfo?.audio_time) || 0);
+      const fromPage = generation === audioNavigationGeneration && Number.isFinite(data.audio_time);
+      const savedTime = preserveState ? playhead.currentTime :
+        fromPage ? data.audio_time : (Number(audioInfo?.audio_time) || 0);
       const savedRate = Number(audioRateSelect?.value) || audioEl.playbackRate || 1;
       const shouldResume = preserveState && (audioWantsPlay || !audioEl.paused);
       audioActivelyPlaying = false;
@@ -5449,7 +5467,10 @@ async function mintAudioTicket(preserveState = false, forceSwap = false) {
       audioSwappingSrc = true;
       try {
         const recording = audioInfo?.audiobook;
-        const tracks = recording?.split ? recording.chapters.map(c => c.start) : [];
+        // Audiobookshelf chapters can span files or start partway through one.
+        const tracks = recording?.split
+          ? recording.track_starts?.map(ms => ms / 1000) ?? recording.chapters.map(c => c.start)
+          : [];
         playhead.load(nextSrc, tracks, recording?.duration_seconds, savedTime);
         audioEl.defaultPlaybackRate = audioEl.playbackRate = savedRate;
         if (audioEl.readyState < 1) {
@@ -5591,7 +5612,7 @@ async function syncAudioFromCurrentPage(autoPlay = false) {
   const loc = locatorFor(here);
   if (!loc?.href) return;
   try {
-    const resp = await api("v1/books/" + encodeURIComponent(cfg.bookID) + "/audio/locate", {
+    const resp = await api(readerAudioURL("locate"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ locator: loc }),
@@ -5610,17 +5631,41 @@ async function syncAudioFromCurrentPage(autoPlay = false) {
   } catch {}
 }
 
-async function probeAudiobook() {
-  if (!audioToggleBtn || !audioBar || !audioEl || cfg.offline) return;
-  if (!catalogHasAudio) return;
-  try {
-    const resp = await api("v1/books/" + encodeURIComponent(cfg.bookID) + "/audio/info");
-    if (!resp.ok) return;
-    const data = await resp.json();
+function readAudioInfo(resp, onProgress) {
+  if (!onProgress || !resp.body || typeof TransformStream === "undefined") return resp.json();
+  // Fetch has already decoded gzip, so Content-Length can be much smaller.
+  const total = Number(resp.headers.get("X-Uncompressed-Content-Length"));
+  let received = 0;
+  const stream = resp.body.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      received += chunk.byteLength;
+      onProgress(received, total);
+      controller.enqueue(chunk);
+    },
+  }));
+  return new Response(stream).json();
+}
+
+async function loadAudiobook(onProgress) {
+  const info = readerAudioURL("info");
+  const candidates = [];
+  if (catalogHasAudio) candidates.push(info);
+  if (catalogHasAudiobookshelf) candidates.push(info + "?source=audiobookshelf");
+  for (const url of candidates) {
+    if (!ready) return;
+    onProgress?.(0, 0);
+    let resp, data;
+    try {
+      // The timeout covers the whole transcript, including the response body.
+      resp = await api(url, { signal: AbortSignal.timeout(120_000) });
+      if (!resp.ok) continue;
+      data = await readAudioInfo(resp, onProgress);
+    } catch {
+      continue;
+    }
     if (!ready || !auth.responseCurrent(resp)) return;
-    if (!data?.audiobook?.id) return;
+    if (!data?.audiobook?.id) continue;
     audioInfo = data;
-    audioToggleBtn.hidden = false;
     const dur = Number(data.audiobook.duration_seconds) || 0;
     if (audioDurationLabel) audioDurationLabel.textContent = formatAudioSeconds(dur);
     if (audioSeekInput && dur > 0) audioSeekInput.max = String(Math.ceil(dur));
@@ -5632,7 +5677,8 @@ async function probeAudiobook() {
       audioChapterLabel.textContent = audioChapterAt(Number(data.audio_time) || 0) ||
         data.audiobook.title || "Audiobook";
     }
-  } catch {}
+    return;
+  }
 }
 
 if (audioToggleBtn && audioBar && audioEl) {
@@ -5723,20 +5769,43 @@ if (audioToggleBtn && audioBar && audioEl) {
   }
 
   audioToggleBtn.addEventListener("click", async () => {
-    const opening = audioBar.hidden;
-    audioBar.hidden = !opening;
-    audioToggleBtn.setAttribute("aria-expanded", opening ? "true" : "false");
-    if (!opening) {
+    if (!audioBar.hidden) {
       closeAudioPlayer();
       return;
     }
+    if (!ready || cfg.offline) return;
+    if (!audioInfo) {
+      audioToggleBtn.disabled = true;
+      say("");
+      audioLoader.hidden = false;
+      try {
+        await loadAudiobook((bytes, total) => {
+          if (total > 0) {
+            const percent = Math.min(100, Math.floor(100 * bytes / total));
+            if (audioProgress.position >= 0 && audioProgress.value === percent) return;
+            audioProgress.value = percent;
+            audioProgressText.textContent = percent + "% · " + (bytes / 1e6).toFixed(1) + " MB";
+          } else {
+            audioProgress.removeAttribute("value");
+            audioProgressText.textContent = bytes ? (bytes / 1e6).toFixed(1) + " MB" : "";
+          }
+        });
+      } finally {
+        audioLoader.hidden = true;
+        audioToggleBtn.disabled = false;
+      }
+      if (!ready) return;
+      if (!audioInfo) {
+        flash(t("Could not load the audiobook. Tap the headphones to retry."));
+        return;
+      }
+    }
+    audioBar.hidden = false;
+    audioToggleBtn.setAttribute("aria-expanded", "true");
     audioPanelView.setOpen(true);
     setFollowAudio(true);
     installAudioMediaHandlers();
-    if (!audioEl.src) {
-      await mintAudioTicket(false);
-      await syncAudioFromCurrentPage(false);
-    }
+    if (!audioEl.src) await mintAudioTicket(false);
     updateAudioTimelineUI();
   });
 

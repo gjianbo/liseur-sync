@@ -30,7 +30,7 @@ recover a server-wide furthest position after reinstalling.
 `scripts/install.sh` sets up Docker Compose (SQLite or bundled
 PostgreSQL) in `~/.local/share/liseur-sync`. It asks for a books folder,
 how the server will be reached, and whether to run the bundled
-transcriber, then starts everything, waits for `/healthz`, creates the
+narration server, then starts everything, waits for `/healthz`, creates the
 first account as an administrator, and adds the books folder to that
 account's library.
 
@@ -42,21 +42,21 @@ Its choices go in `compose.override.yaml` next to `compose.yaml`, which
 Compose merges on every command run from that directory:
 
 - The books folder is mounted at the same path in the app and the
-  transcriber, read-only unless you allowed uploads, and becomes
+  narration server, read-only unless you allowed uploads, and becomes
   `LISEUR_FOLDER_ROOTS`. Allowing uploads only makes the mount writable:
   tick **Accepts uploads** on the folder in the admin settings as well.
 - **Local access** publishes the port on all interfaces and sets
   `LISEUR_INSECURE_HTTP=true`, so logging in over `http://` works on a
   home network. **Proxy access** publishes on `127.0.0.1` only and
   trusts `X-Forwarded-Proto` from the Compose subnet; see [TLS](#tls).
-- Declining transcription moves `liseur-transcribe` into a profile that
+- Declining narration moves `liseur-narrate` into a profile that
   is never started.
 
 Re-running is safe: it keeps `.env`, the existing `compose.yaml` unless
 you ask for a fresh one, and the books folder from the last run.
 
 Non-interactive: `--yes --db=sqlite|postgres --port=N --books=PATH
---access=local|proxy --no-transcribe --install-dir=PATH`. In that mode
+--access=local|proxy --no-narrate --install-dir=PATH`. In that mode
 no account is created; sign up at `/ui/` and add the folder there.
 `LISEUR_VERSION` picks the image tag (default `latest`), `LISEUR_REF`
 the git ref `compose.yaml` comes from (default `main`), and
@@ -681,9 +681,8 @@ section to the config file. Restart the server after saving. The shell
 configuration below remains available for unattended deployments.
 
 Changing the protocol on that page clears the saved credential, because
-the two are not interchangeable. Saving or removing a mirror asks for
-your own password again, the same re-verification as any other
-administrator action, and says so in the audit log.
+the two are not interchangeable. Saving or removing a mirror uses
+the signed-in administrator’s session and records the action in the audit log.
 
 It is off unless configured, and when it is on each mirror covers
 exactly one account.
@@ -941,44 +940,23 @@ reader’s folders. **Suggested** lists possible editions for you to review,
 including recordings named like `07 - Title - Author - 1974`. Credits
 inferred from that pattern are used only for suggestions. Select **Find
 ebook** to search by title or author, including for translated editions.
-**Needs review** shows links waiting for confirmation before positions
-sync. Unlinking prevents that pair from matching automatically again.
+**Needs transcript** lists recordings waiting for a transcript. Open the
+book’s **Audiobookshelf** tab and generate a transcript with Liseur
+Narrate or upload an existing one. Sync follows the passages that
+match the EPUB. Gaps in the transcript do not move your position.
+
+**Upgrading from chapter or percentage sync:** Existing links and reading
+history stay in place. The first successful check discards the old
+chapter or percentage mapping and any offset. Position exchange and listening session imports
+pause for each link until it has a transcript. Links with a current
+transcript continue syncing. If the EPUB or recording changes, generate
+a new transcript for that edition. Editing chapter titles alone preserves
+timings. Embedding metadata in audio files can change their size or
+modification time, so Sync may require a new transcript.
+
+Unlinking prevents that pair from matching automatically again.
 Administrators see job status in the overview. Only the configured reader
 sees the audiobook list.
-
-Positions follow matching chapter numbers, including a recording that
-covers only part of an ebook. Listening 37.25% into a matched chapter
-opens the EPUB at 37.25% of that chapter. The reverse uses the reading
-position inside the EPUB resource when available. The calculation keeps
-fractional seconds. Narration speed and pauses can shift the exact phrase.
-This sync needs no worker and sends no audio for transcription.
-
-On the book page, open **Audiobookshelf → Audio offset**. Use **+** if
-audio starts too early, or **−** if it starts too late. Choose **Save**
-to apply the correction to future syncs for this recording. **Reset**
-sets the field to zero. Save again to remove the correction.
-
-For example, +2 moves the audio 36 seconds later in a 30-minute chapter.
-The reverse conversion undoes the same correction. The offset ranges from
-−10 to +10 percentage points and fades to zero over the first and last
-12.5% so that chapter boundaries stay fixed. For a confirmed whole-book
-link, the percentage refers to the entire recording.
-
-For automatic adjustment, sync a reading position inside the chapter, then
-choose **Calibrate here**. Pause Audiobookshelf at the same passage and
-choose **Use current audio position** once the player has saved it. Only
-position exchange for this book pauses, for up to ten minutes. **Cancel**
-resumes the previous setting. Relinking clears the offset.
-
-The chapter preview shows coverage and approximate ebook anchors.
-The web reader follows named chapter fragments.
-Android currently restores the approximate position within the resource.
-A partial recording cannot mark the ebook
-finished, even if it narrates the final chapter. Finishing an ebook can
-finish a recording that covers its final chapter. A whole-book linear
-claim is available when numbered chapters provide no alignment; confirm
-it only for a recording that narrates the whole ebook. Individual chapter
-pair editing is not available.
 
 The newer timestamp wins, with local winning a tie. A remote zero does
 not replace local progress. Audiobookshelf has no conditional progress
@@ -1053,18 +1031,19 @@ in the reader with position sync.
 
 On the book page, pair a local audiobook or link an Audiobookshelf recording.
 Choose **Generate transcript** to align the EPUB with the recording.
-Transcribe accepts a single M4B or up to 1,000 MP3, OGG or Opus tracks.
+Narrate accepts a single M4B or up to 1,000 MP3, OGG or Opus tracks.
 Local tracks follow filename order. For Audiobookshelf, Sync skips
-excluded tracks and follows the server's playback order. Split recordings need a Transcribe server that lists
+excluded tracks and follows the server's playback order. Split recordings need a Narrate server that lists
 `tracks` in its `/healthz` response.
 You can close the page while it runs. Return to the book to pause, resume
 or cancel the job. If it fails, choose **Retry** before the deadline shown
-to continue from the last saved point. Transcribe keeps paused and failed
-jobs for 24 hours. Cancelling discards the job and leaves the originals intact.
+to continue from the last saved point. Narrate keeps failed jobs for 24
+hours and paused jobs until you resume or cancel them. Cancelling discards the
+job and leaves the originals intact.
 
 To use an existing transcript, open **⋯** next to **Generate transcript**.
 The upload form appears directly when generation is unavailable.
-Choose **Upload transcript** to send a `.transcribe` file or its
+Choose **Upload transcript** to send a `.narrate` file or its
 Zstandard-compressed `.zst` version. The 128 MiB limit applies before
 and after decompression.
 
@@ -1074,26 +1053,41 @@ Audiobookshelf timings belong to the linked account. Use the exact
 recording when uploading a transcript. Sync checks the duration within
 one second but cannot verify the remote audio hash.
 
-### Transcription server
+### Narration server
 
-Compose starts [liseur-transcribe](https://github.com/chmouel/liseur-transcribe)
+Compose starts [liseur-narrate](https://github.com/chmouel/liseur-narrate)
 by default. It downloads each language's QuartzNet model (~76 MB) on first
-use into the `transcribe-models` volume. In `.env`, set
+use into the `narrate-models` volume. In `.env`, set
 `LISEUR_ALLOW_DOWNLOAD=0` to disable downloads or
 `LISEUR_MODEL_DIR=/srv/models/quartznet` to mount a pre-downloaded model
-read-only. `LISEUR_TRANSCRIBE_THREADS` defaults to 2.
+read-only. `LISEUR_NARRATE_THREADS` defaults to 2.
 
-To use another server, open **Transcription** in the admin settings.
-Save the server URL and restart Sync. Add `--scale liseur-transcribe=0` to
+To use another server, open **Narration** in the admin settings.
+Enter one URL or a comma-separated list in priority order, such as
+`http://gpu:8765, http://cpu:8765`. Save and restart Sync. Each new job
+uses the first server that passes the health check. Each unreachable
+server can add up to 1.5 seconds to discovery. Existing jobs stay
+on the server that accepted them, even after a restart. Keep that URL in
+the list until its jobs finish.
+
+Add `--scale liseur-narrate=0` to
 `docker compose up` to skip the bundled service. Keep the server on a
-trusted network. It has no authentication or TLS.
+trusted network. It has no TLS.
 
-| `[transcribe]` setting | Environment variable | Default |
+Sync pairs with each server the first time it reaches it: the server
+hands over a token, Sync saves it in its database and sends it with every
+request. After that the server turns away other clients, so there is
+nothing to configure. If the admin page says the server is paired with
+another client, or you reset Sync's database, stop the server, delete
+`pairing-token` from its jobs folder and start it again. Sync pairs again
+on its next check.
+
+| `[narrate]` setting | Environment variable | Default |
 |---|---|---|
-| `enabled` | `LISEUR_TRANSCRIBE_ENABLED` | `true` |
-| `url` | `LISEUR_TRANSCRIBE_URL` | localhost, then `liseur-transcribe`, on port 8765 |
-| `socket` | `LISEUR_TRANSCRIBE_SOCKET` | `$XDG_RUNTIME_DIR/liseur-transcribe.sock` or `~/.local/share/liseur-transcribe.sock` |
-| `audiobookshelf_paths` | `LISEUR_TRANSCRIBE_AUDIOBOOKSHELF_PATHS` | No mappings |
+| `enabled` | `LISEUR_NARRATE_ENABLED` | `true` |
+| `url` (comma-separated, in priority order) | `LISEUR_NARRATE_URL` | localhost, then `liseur-narrate`, on port 8765 |
+| `socket` | `LISEUR_NARRATE_SOCKET` | `$XDG_RUNTIME_DIR/liseur-narrate.sock` or `~/.local/share/liseur-narrate.sock` |
+| `audiobookshelf_paths` | `LISEUR_NARRATE_AUDIOBOOKSHELF_PATHS` | No mappings |
 
 Mount the library at the same path in both containers to avoid uploads.
 Sync streams the files over HTTP if the server is remote, the port is
@@ -1352,6 +1346,11 @@ misses by another name.
 
 ## Upgrades
 
+When upgrading to a server that includes `has_audiobook` in catalog
+responses, expect one full catalog refresh per client. Existing recordings,
+links and folder permissions are unchanged. Subsequent audio changes use
+the normal catalog change feed.
+
 A new image reaches a running container only through `docker compose up
 -d`. `docker pull` alone is not enough and neither is `docker restart`:
 a container is bound to the image id it was created from, so pulling
@@ -1376,11 +1375,18 @@ Migrations run at startup under a cross-process lock. If a migration
 fails, the server refuses to start rather than run against a partially
 migrated schema. Back up before upgrades.
 
+### Audiobookshelf downloads
+
+On upgrade, Sync saves the current recording identifiers for existing
+Audiobookshelf links. Future transcript edits keep those identifiers so
+readers can reuse downloaded tracks when the timings match. If an earlier
+edit already changed an identifier, Sync cannot recover the old one.
+
 ### Speech-to-text removed
 
 Live speech-to-text is gone: the server no longer transcribes audio clips
 to pin a listening position to a sentence. A short transcript made by
-[liseur-transcribe](#audiobook-transcripts) does the same job, and better,
+[liseur-narrate](#audiobook-transcripts) does the same job, and better,
 for an audiobook that should follow the page. Locate still answers, from
 chapter interpolation or from the transcript's own passage timings.
 

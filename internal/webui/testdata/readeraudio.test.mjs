@@ -84,7 +84,7 @@ function player({ wakeLock } = {}) {
   const context = createContext({
     t: translate,
     openSession, resolveListeningCheckpointFraction, resolveSessionEndFraction,
-    planAudioTicketRefresh, AbortController, URL, console,
+    planAudioTicketRefresh, AbortController, AbortSignal, URL, console,
     ...narrationModule, sectionHrefIn,
     // screenWakeLock() is called by the reader itself, so a test that
     // wants to watch the lock pass a factory that hands back one lock.
@@ -167,6 +167,31 @@ test("a manual page turn cancels an audio navigation still resolving", async () 
   assert.equal(p.navigations.length, 0);
 });
 
+test("opening the player selects the current page's track with the first ticket", async () => {
+  const p = player();
+  p.run(`audioInfo.audiobook = {
+    snapshot: "pinned", duration_seconds: 1000, split: true, track_starts: [0, 500000]
+  }`);
+  p.context.audioBar.hidden = true;
+  const requests = [];
+  p.context.api = async (path, options) => {
+    requests.push({ path, body: JSON.parse(options.body) });
+    return { ok: true, json: async () => ({
+      stream_url: "/v1/books/b/audio/stream/t", audio_time: 620,
+      expires_at: new Date(Date.now() + 3600000).toISOString(),
+    }) };
+  };
+  const open = p.context.audioToggleBtn.emit("click");
+  await flush();
+  assert.match(p.audio.src, /track=1$/);
+  p.audio.readyState = 1;
+  await p.audio.emit("loadedmetadata");
+  await open;
+  assert.equal(p.audio.currentTime, 120);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].body.locator.href, "page.xhtml");
+});
+
 test("ticket replacement ignores the temporary zero position until metadata restores the playhead", async () => {
   const p = player();
   const mint = p.run("mintAudioTicket(true)");
@@ -178,6 +203,54 @@ test("ticket replacement ignores the temporary zero position until metadata rest
   await p.audio.emit("loadedmetadata");
   assert.equal(await mint, true);
   assert.equal(p.audio.currentTime, 200);
+});
+
+test("the reader can finish downloading a transcript after a 30-second API timeout would have expired", async () => {
+  const p = player();
+  p.context.catalogHasAudio = false;
+  p.context.catalogHasAudiobookshelf = true;
+  p.context.AbortSignal = { timeout: ms => ({ deadline: p.clock.now + ms }) };
+  p.context.api = async (_, { signal = p.context.AbortSignal.timeout(30000) } = {}) => ({
+    ok: true,
+    async json() {
+      p.clock.now += 45000;
+      if (p.clock.now >= signal.deadline) throw new Error("download timed out");
+      return { audiobook: { id: "shelf", snapshot: "pinned" } };
+    },
+  });
+  await p.run("loadAudiobook()");
+  assert.equal(p.run("audioInfo?.audiobook?.id"), "shelf");
+});
+
+test("the reader tries Audiobookshelf if the local recording disappears after resolve", async () => {
+  const p = player();
+  p.context.catalogHasAudio = p.context.catalogHasAudiobookshelf = true;
+  const requests = [];
+  p.context.api = async path => {
+    requests.push(path);
+    if (path.endsWith("/info")) return { ok: false, status: 404 };
+    return { ok: true, json: async () => ({ audiobook: { id: "shelf", snapshot: "pinned" } }) };
+  };
+  await p.run("loadAudiobook()");
+  const info = "v1/books/b/audio/info";
+  assert.deepEqual(requests, [info, info + "?source=audiobookshelf"]);
+  assert.equal(p.run("readerAudioURL('ticket')"), "v1/books/b/audio/ticket?source=audiobookshelf&snapshot=pinned");
+});
+
+test("Audiobookshelf seeks by transcript track starts independently of chapters", async () => {
+  const p = player();
+  p.run(`audioInfo.audiobook = {
+    snapshot: "pinned", duration_seconds: 1000, split: true,
+    track_starts: [0, 199970], chapters: [{start: 0}, {start: 300}]
+  }`);
+  const mint = p.run("mintAudioTicket(true)");
+  await flush();
+  p.audio.readyState = 1;
+  await p.audio.emit("loadedmetadata");
+  assert.equal(await mint, true);
+  assert.equal(new URL(p.audio.src).searchParams.get("track"), "1");
+  assert.ok(Math.abs(p.audio.currentTime - 0.03) < 1e-6);
+  assert.equal(p.run("playhead.currentTime"), 200);
 });
 
 test("stalled network fetch does not stop accounting while buffered audio is still playing", async () => {

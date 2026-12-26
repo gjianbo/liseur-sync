@@ -15,7 +15,7 @@ templ audiobookBody(prefix string, lang Lang, csrf string, v audiobookPageView) 
 		<header class="abs-head">
 			<div>
 				<h1>{ lang.T("Audiobookshelf") }</h1>
-				<p>{ lang.T("Link audiobooks to ebooks to sync your place as you read and listen.") }</p>
+				<p>{ lang.T("Link a recording to an ebook, then generate or upload a transcript to sync your place.") }</p>
 			</div>
 			if v.Total > 0 {
 				<form class="abs-search" method="get" action={ prefix + "audiobookshelf" } role="search" aria-label={ lang.T("Audiobooks") }>
@@ -130,17 +130,12 @@ templ audiobookItem(prefix string, lang Lang, csrf string, v audiobookPageView, 
 						if !row.BookPresent {
 							<strong>{ lang.T("Ebook unavailable") }</strong>
 						} else if row.State == "needs_mapping" {
-							<div class="tag abs-warning">{ lang.T("Sync needs confirmation") }</div>
+							<div class="tag abs-warning">{ lang.T("Needs transcript") }</div>
+							<p><a href={ prefix + "books/" + row.Link.BookID + "?tab=audiobookshelf" }>{ lang.T("Generate or upload a transcript") }</a>{ lang.T(" to sync your place.") }</p>
 						} else if row.State == "paused" {
 							<div class="tag abs-warning">{ lang.T("Sync paused") }</div>
 						} else if row.Mapping.Transcribed {
 							<div class="tag">{ lang.T("Sync by passage") }</div>
-						} else if row.Mapping.Linear {
-							<div class="tag">{ lang.T("Sync by percentage") }</div>
-						} else if !row.Mapping.FullNarrative {
-							<div class="tag">{ lang.T("Partial recording") }</div>
-						} else {
-							<div class="tag">{ lang.T("Sync by chapter") }</div>
 						}
 						if row.LocalProgression != nil {
 							<div class="abs-position">
@@ -175,8 +170,6 @@ templ audiobookItem(prefix string, lang Lang, csrf string, v audiobookPageView, 
 					<input type="hidden" name="action" value="unlink"/>
 					<button class="btn danger abs-discard" type="submit" aria-label={ lang.T("Unlink unavailable ebook from %s", row.Title) }>{ lang.T("Unlink") }</button>
 				</form>
-			} else if row.State == "needs_mapping" {
-				<a class="btn primary abs-action" href={ prefix + v.url(row.Item.ID, "") } aria-label={ lang.T("Review sync for %s", row.Title) }>{ lang.T("Review sync") }</a>
 			} else if row.State == "suggested" {
 				<a class="btn primary abs-action" href={ prefix + v.url(row.Item.ID, "") } aria-label={ lang.T("View match for %s", row.Title) }>{ lang.T("View match") }</a>
 			} else if row.Link == nil {
@@ -275,7 +268,7 @@ templ audiobookSearch(prefix string, lang Lang, v audiobookPageView, row audiobo
 }
 
 templ audiobookChoices(prefix string, lang Lang, csrf string, v audiobookPageView, row audiobookRow, books []audiobookshelf.Suggestion) {
-	<p>{ lang.T("Linking lets the latest position update both copies. Some editions need a chapter review first.") }</p>
+	<p>{ lang.T("Linking lets the latest position update both copies. Generate or upload a transcript on the book page to start syncing.") }</p>
 	for _, book := range books {
 		<div class="abs-choice">
 			@absCover(prefix, lang, book.ID)
@@ -303,74 +296,17 @@ templ audiobookChoices(prefix string, lang Lang, csrf string, v audiobookPageVie
 }
 
 templ audiobookLinkDetails(prefix string, lang Lang, csrf string, v audiobookPageView, row audiobookRow) {
-	<form
-		method="post"
-		action={ prefix + "audiobookshelf" }
-		hx-post={ prefix + "audiobookshelf" }
-		hx-target="#abs-body"
-		hx-swap="outerHTML"
-	>
-		@audiobookFields(lang, v, row)
-		<input type="hidden" name="csrf" value={ csrf }/>
-		<input type="hidden" name="generation" value={ row.Link.Generation }/>
-		if !row.BookPresent {
-			<p>{ lang.T("Restore access to keep this link. Unlinking stops sync and prevents automatic rematching. Your reading history stays intact.") }</p>
-		} else if row.State == "paused" {
-			if row.AudioMissing {
-				<p>{ lang.T("This recording is missing from Audiobookshelf. Check that the listening account still has access.") }</p>
-			} else {
-				<p>{ lang.T("The server couldn’t align these editions. It will retry on the next sync.") }</p>
-			}
-		} else if row.Mapping.Transcribed {
-			<p>{ plural(len(row.Mapping.Segments), "synced passage") }</p>
-		} else if row.Mapping.Linear || row.LinearAllowed {
-			if row.State == "needs_mapping" {
-				<h4>{ lang.T("Does this recording cover the entire ebook?") }</h4>
-				<p>{ lang.T("Chapters couldn’t be paired. Syncing by percentage puts you halfway through the ebook when you’re halfway through the audio. Only use this for a complete recording.") }</p>
-				<button class="primary" type="submit" name="action" value="linear">{ lang.T("Yes, sync by percentage") }</button>
-			} else {
-				<p>{ lang.T("This link uses the same percentage in both editions. Chapter boundaries may differ.") }</p>
-			}
-		} else if len(row.Mapping.Segments) > 0 {
-			<h4>{ lang.Plural(len(row.Mapping.Segments), "paired chapter") }</h4>
-			<p>
-				{ audioCoverage(lang, row.Mapping) }
-				if !row.Mapping.FullNarrative {
-					<strong class="abs-warning">{ lang.T("This is a partial recording. Finishing it won’t mark the ebook as finished.") }</strong>
-				}
-			</p>
-			if row.State == "needs_mapping" {
-				<p>{ lang.T("Check the chapter pairs before syncing. The most recent position can update both copies.") }</p>
-				<button class="primary" type="submit" name="action" value="confirm">{ lang.T("Confirm chapter sync") }</button>
-			}
-			<details open?={ row.State == "needs_mapping" }>
-				<summary>{ lang.T("Chapter alignment") }</summary>
-				<div class="abs-chapters" tabindex="0" role="region" aria-label={ lang.T("Chapter alignment") }>
-					<table>
-						<thead>
-							<tr><th scope="col">{ lang.T("Chapter") }</th><th scope="col">{ lang.T("Audio time") }</th><th scope="col">{ lang.T("Ebook") }</th></tr>
-						</thead>
-						<tbody>
-							for _, segment := range row.Mapping.Segments {
-								<tr>
-									<td>{ segment.Label }</td>
-									<td>{ audioClock(segment.AudioStart) + "–" + audioClock(segment.AudioEnd) }</td>
-									<td>
-										{ audioSegmentBookSpan(segment) }
-										if segment.Approx {
-											<span>{ lang.T("(approx.)") }</span>
-										}
-									</td>
-								</tr>
-							}
-						</tbody>
-					</table>
-				</div>
-			</details>
+	if !row.BookPresent {
+		<p>{ lang.T("Restore access to keep this link. Unlinking stops sync and prevents automatic rematching. Your reading history stays intact.") }</p>
+	} else if row.State == "paused" {
+		if row.AudioMissing {
+			<p>{ lang.T("This recording is missing from Audiobookshelf. Check that the listening account still has access.") }</p>
 		} else {
-			<p>{ lang.T("Chapter alignment unavailable. Check that both editions are accessible, then try again.") }</p>
+			<p>{ lang.T("Sync couldn’t read the ebook or verify the recording. It will retry on the next sync.") }</p>
 		}
-	</form>
+	} else if row.Mapping.Transcribed {
+		<p>{ lang.Plural(len(row.Mapping.Segments), "synced passage") }</p>
+	}
 	<form
 		class="abs-unlink"
 		method="post"

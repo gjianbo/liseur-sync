@@ -141,10 +141,8 @@ func (r LibraryRow) href(prefix string) string {
 	}
 }
 
-// detailURL is the page that holds everything this row can do: the
-// book when this server has one, the work's statistics when all it has
-// is a record of somebody reading it. The card's open button goes here
-// rather than growing a menu of its own.
+// detailURL takes the title to book details, or to the reading log
+// for a work synced without a catalog book.
 func (r LibraryRow) detailURL(prefix string) string {
 	if r.BookID != "" {
 		return prefix + "books/" + r.BookID
@@ -211,6 +209,7 @@ type LibraryView struct {
 	// carries a name, a path, an id or a count.
 	ServerHasFolders bool
 	includeShelf     bool
+	exporting        bool
 }
 
 // HasGrant is whether any folder is this reader's to browse. It is
@@ -284,7 +283,7 @@ func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request, a store.A
 	v.Chips = libraryChips(v.Selected, v.Filter, v.Sort, v.Dir)
 	v.DirURL = libraryURL(v.Selected, v.Filter, v.Sort, otherDir(v.Dir), "")
 
-	src, err := s.librarySource(r, u)
+	src, err := s.librarySource(r, u, v)
 	if err != nil {
 		http.Error(w, "internal", http.StatusInternalServerError)
 		return
@@ -330,7 +329,7 @@ type librarySource struct {
 	loc      *time.Location
 }
 
-func (s *Server) librarySource(r *http.Request, u *store.User) (librarySource, error) {
+func (s *Server) librarySource(r *http.Request, u *store.User, v LibraryView) (librarySource, error) {
 	loc := userLoc(u)
 	works, err := s.St.ListWorks(r.Context(), u.ID)
 	if err != nil {
@@ -345,9 +344,26 @@ func (s *Server) librarySource(r *http.Request, u *store.User) (librarySource, e
 		return librarySource{}, err
 	}
 	byBook := make(map[string]store.WorkSummary, len(works))
-	for _, ws := range works {
-		if id := links[ws.Work.ID].BookID; id != "" {
-			byBook[id] = ws
+	edits, err := s.St.WorkDisplayOverrides(r.Context(), u.ID)
+	if err != nil && v.exporting {
+		return librarySource{}, err
+	}
+	for i := range works {
+		ws := &works[i]
+		raw := edits[ws.Work.ID]
+		link := links[ws.Work.ID]
+		if _, edited := raw[store.MetadataTitle]; edited {
+			base := ws.Work.Title
+			if link.BookID != "" {
+				base = link.Title
+			}
+			ws.Work.Title = store.OverrideTitle(raw, base)
+		}
+		if author, ok := store.OverrideText(raw, store.MetadataAuthor); ok {
+			ws.Work.Author = author
+		}
+		if link.BookID != "" {
+			byBook[link.BookID] = *ws
 		}
 	}
 	return librarySource{
@@ -405,14 +421,21 @@ func (s *Server) libraryRows(
 	for _, b := range books {
 		bookIDs = append(bookIDs, b.ID)
 	}
-	authors, _ := s.St.CatalogAuthorsForBooks(r.Context(), userID, bookIDs)
+	authors, err := s.St.CatalogAuthorsForBooks(r.Context(), userID, bookIDs)
+	if err != nil && v.exporting {
+		return nil, nil, "", err
+	}
+	edits, err := s.lookupPersonalEdits(r.Context(), userID, bookIDs)
+	if err != nil && v.exporting {
+		return nil, nil, "", err
+	}
 
 	raw := make([]LibraryRow, 0, len(books))
 	for _, b := range books {
 		row := LibraryRow{
 			BookID:  b.ID,
-			Title:   b.Title,
-			Author:  langOf(r).credit(authors[b.ID]),
+			Title:   store.OverrideTitle(edits[b.ID], b.Title),
+			Author:  libraryCredit(langOf(r), edits[b.ID], authors[b.ID], byBook[b.ID].Work.Author),
 			Added:   b.CreatedAt.In(loc).Format(dateFormat(langOf(r))),
 			addedAt: b.CreatedAt,
 			// The row already holds the book, so what it can do is read
@@ -426,9 +449,6 @@ func (s *Server) libraryRows(
 			row.Progression = ws.Progression
 			row.Pending = ws.Pending
 			row.Status = resolveReading(readings, ws.Work.ID)
-			if ws.Work.Author != "" && row.Author == "" {
-				row.Author = ws.Work.Author
-			}
 			if ws.LastActive != nil {
 				row.LastActive = ws.LastActive.In(loc).Format(dateFormatShort(langOf(r)))
 				row.lastActiveAt = ws.LastActive.Unix()
@@ -469,6 +489,13 @@ func (s *Server) libraryRows(
 		}
 	}
 	return rows, entries, next, nil
+}
+
+func libraryCredit(lang Lang, edits map[string]string, names []string, workAuthor string) string {
+	if len(names) == 0 && workAuthor != "" {
+		names = []string{workAuthor}
+	}
+	return lang.credit(store.OverrideAuthors(edits, names))
 }
 
 func (v LibraryView) groupedGrid() bool {

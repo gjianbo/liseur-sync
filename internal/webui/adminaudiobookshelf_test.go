@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/chmouel/liseur-sync/internal/audiobookshelf"
-	"github.com/chmouel/liseur-sync/internal/auth"
 	"github.com/chmouel/liseur-sync/internal/config"
 )
 
@@ -70,7 +69,6 @@ func audiobookshelfAdminWithFile(
 		}
 	}
 	ts, st := testServerCfg(t, nil, func(s *Server) {
-		generousReauth(s)
 		s.ConfigPath = path
 		if tune != nil {
 			tune(s)
@@ -86,7 +84,7 @@ func audiobookshelfAdminWithFile(
 
 func audiobookshelfForm(csrf string) map[string][]string {
 	return map[string][]string{
-		"csrf": {csrf}, "admin_password": {"hunter2hunter"},
+		"csrf": {csrf},
 	}
 }
 
@@ -108,6 +106,10 @@ func TestAudiobookshelfAdminPageShowsTheSavedSection(t *testing.T) {
 }
 
 func TestSavingEnabledAudiobookshelfTestsAndWrites(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
 	peer := audiobookshelfPeer(t, "hunter3")
 	ts, cookie, path, csrf := audiobookshelfAdminWithFile(t, audiobookshelfAdminFile, nil)
 	form := audiobookshelfForm(csrf)
@@ -116,6 +118,9 @@ func TestSavingEnabledAudiobookshelfTestsAndWrites(t *testing.T) {
 	form["account"] = []string{"alice"}
 	form["api_key"] = []string{"hunter3"}
 	code, body := postForm(t, ts, cookie, "/ui/admin/audiobookshelf", form)
+	if got := logs.String(); strings.Count(got, `"action":"audiobookshelf.save"`) != 1 || !strings.Contains(got, `"outcome":"ok"`) || strings.Contains(got, "hunter3") {
+		t.Fatal("expected one successful audit entry without the credential")
+	}
 	if code != http.StatusOK {
 		t.Fatalf("the save answered %d", code)
 	}
@@ -373,11 +378,9 @@ func TestAnEnvironmentManagedSettingIsReadOnly(t *testing.T) {
 }
 
 func TestOnlyAnAdministratorSavesAudiobookshelf(t *testing.T) {
-	ts, _ := testServerCfg(t, nil, generousReauth)
+	ts, _ := testServerCfg(t, nil, nil)
 	cookie := loginCookie(t, ts)
-	code, _ := postForm(t, ts, cookie, "/ui/admin/audiobookshelf", map[string][]string{
-		"admin_password": {"hunter2hunter"},
-	})
+	code, _ := postForm(t, ts, cookie, "/ui/admin/audiobookshelf", nil)
 	if code != http.StatusForbidden && code != http.StatusNotFound {
 		t.Fatalf("a reader's save got %d", code)
 	}
@@ -417,42 +420,6 @@ func TestAForgedAudiobookshelfSaveIsRefusedAndAudited(t *testing.T) {
 	}
 }
 
-func TestAudiobookshelfSaveIsRateLimited(t *testing.T) {
-	ts, cookie, path, _ := audiobookshelfAdminWithFile(t, audiobookshelfAdminFile,
-		func(s *Server) {
-			s.AdminReauthUserLimiter = auth.NewRateLimiter(1, time.Minute)
-			s.AdminReauthIPLimiter = auth.NewRateLimiter(100, time.Minute)
-		})
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	form := audiobookshelfForm(extractCSRF(t, func() string {
-		_, page := page(t, ts, cookie, "/ui/settings?section=admin&view=audiobookshelf")
-		return page
-	}()))
-	form["admin_password"] = []string{"wrong"}
-	form["base_url"] = []string{"https://elsewhere.example"}
-	form["account"] = []string{"alice"}
-	if code, _ := postForm(t, ts, cookie, "/ui/admin/audiobookshelf", form); code != http.StatusOK {
-		t.Fatalf("the first attempt answered %d", code)
-	}
-	code, body := postForm(t, ts, cookie, "/ui/admin/audiobookshelf", form)
-	if code != http.StatusTooManyRequests {
-		t.Fatalf("the second attempt answered %d, want 429", code)
-	}
-	if !strings.Contains(body, "too many attempts") {
-		t.Fatalf("the rate-limited page does not say so:\n%s", body)
-	}
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(before) != string(after) {
-		t.Fatalf("a refused reauth wrote the file:\n%s", after)
-	}
-}
-
 func TestSavedAudiobookshelfDiffersFromRuntimeShowsRestart(t *testing.T) {
 	// This process started with the integration off; the file says on.
 	text := strings.Replace(audiobookshelfAdminFile, "enabled = false", "enabled = true", 1)
@@ -479,7 +446,7 @@ func TestTheOverviewLinksToAudiobookshelf(t *testing.T) {
 // writable file can show what it runs but not change it, and says that
 // rather than failing somewhere later.
 func TestAudiobookshelfWithoutAConfigFileSaysSo(t *testing.T) {
-	ts, st := testServerCfg(t, nil, generousReauth)
+	ts, st := testServerCfg(t, nil, nil)
 	if err := st.SetUserAdmin(t.Context(), "u1", true); err != nil {
 		t.Fatal(err)
 	}

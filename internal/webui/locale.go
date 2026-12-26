@@ -420,6 +420,7 @@ var jsKeys = []string{
 	"Copied to the clipboard.",
 	"Copy failed",
 	"Could not copy.",
+	"Could not load the audiobook. Tap the headphones to retry.",
 	"Could not open offline storage.",
 	"Could not queue a reading status act.",
 	"Could not refresh.",

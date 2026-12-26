@@ -82,7 +82,7 @@ func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request, a stor
 		return
 	}
 	const maxBytes = 128 << 20
-	const chooseFile = "Choose a .transcribe or .zst file."
+	const chooseFile = "Choose a .narrate or .zst file."
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	parts, err := r.MultipartReader()
 	if err != nil {
@@ -96,7 +96,7 @@ func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request, a stor
 	}
 	var transcript io.Reader = file
 	switch strings.ToLower(path.Ext(file.FileName())) {
-	case ".transcribe":
+	case ".narrate":
 	case ".zst":
 		decoder, err := zstd.NewReader(file, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(maxBytes))
 		if err != nil {
@@ -165,7 +165,7 @@ func (s *Server) transcriptTarget(ctx context.Context, u *store.User, admin bool
 		}
 		link := row.Link
 		if link.BookID != id || link.ItemID != row.Item.ID || link.Generation != generation || link.EditionSHA != book.ContentSHA256 || link.MappingKey != audiobookshelf.ChaptersKey(book.ContentSHA256, row.Item.Chapters, row.Item.Duration, link.ConfirmedLinear) {
-			return t, errors.New("the Audiobookshelf link changed, reload the page")
+			return t, errors.New("the Audiobookshelf link changed, reload the page after the next sync")
 		}
 		t.remote, t.item = link, row.Item
 	default:
@@ -223,6 +223,8 @@ func (s *Server) importTranscript(ctx context.Context, t transcriptTarget, file 
 				err = s.St.AdjustAudiobookMapping(ctx, t.userID, link)
 			} else {
 				link.State = store.AudiobookLinkActive
+				link.ConfirmedLinear = false
+				link.MappingKey = audiobookshelf.ChaptersKey(link.EditionSHA, t.item.Chapters, t.item.Duration, false)
 				err = s.St.UpdateAudiobookLink(ctx, t.userID, link)
 			}
 		}

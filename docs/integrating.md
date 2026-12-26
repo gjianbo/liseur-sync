@@ -1366,6 +1366,7 @@ one. Parse it once.
   "folder_id": "…",
   "title": "Neuromancer",
   "status": "active",
+  "has_audiobook": true,
   "sha256": "9797d5f3…",
   "size_bytes": 431109,
   "media_type": "application/epub+zip",
@@ -1388,6 +1389,15 @@ disconnected disk is not a deleted book, but it is left out of the
 listing and search responses, because fetching it would answer `410`.
 It is still readable by id, so a client holding one can tell the
 difference between a book that went away and a book that never existed.
+
+`has_audiobook` lets a client filter the catalog without requesting each
+book's recordings. It includes unaligned audio. A watched-folder recording
+requires access to both folders. An Audiobookshelf link counts only for
+the configured reader and current edition, and suspended links are excluded.
+The server checks stored links without contacting Audiobookshelf. Use
+[recordings](#native-audiobook-playback) to verify playback and track
+downloads on the device separately. Apply this field on every catalog
+change, even when the EPUB's `updated_at` is unchanged.
 
 `contributors` carries every credit in every role rather than only the
 authors. Pick authors with `role == "author"`. `series` carries every
@@ -1459,10 +1469,15 @@ book's folder and the audiobook's folder):
   `audio_time` mapped from the caller's latest reading position. When
   `audiobook.split` is true, each chapter is one file. Times are seconds
   from the start of the whole recording, including when using a transcript.
+  Transcript segments include passage quotes. Fetch the recording map
+  for UTF-16 offsets and word timings. For download progress, compare
+  decoded bytes with `X-Uncompressed-Content-Length` on transcribed responses.
 - `POST /v1/books/{id}/audio/ticket` mints an HMAC-signed stream
   ticket bound to the caller's token and the audiobook's content digest,
   valid for up to 6 hours or until that token expires, whichever is sooner.
   It returns `{"stream_url": "v1/books/{id}/audio/stream/{ticket}", "expires_at": "…"}`.
+  Include a `locator` in the request body to start at the current page.
+  The response includes `audio_time` in seconds if the page maps to audio.
 - `GET /v1/books/{id}/audio/stream/{ticket}` (and `HEAD`) streams the
   M4B (`audio/mp4`). For split audio append `?track=0`, `?track=1` and so
   on to the same ticket URL for MP3 (`audio/mpeg`) or OGG and Opus
@@ -1473,6 +1488,21 @@ book's folder and the audiobook's folder):
   `audio_time` and a Readium `locator` / `progression`. An `audio_time`
   is interpolated through the mapped chapter, or through the transcript's
   passage timings when `mapping.transcribed` is true.
+
+The web reader tries local audio first when `resolve` returns `has_audio`.
+If local audio is absent or unavailable and `has_audiobookshelf` is true,
+the reader checks
+`GET /v1/books/{id}/audio/info?source=audiobookshelf`. This verifies the
+account, EPUB and transcript against the current recording. The reply
+includes `audiobook.snapshot` in place of a local digest. Pass
+`?source=audiobookshelf&snapshot=<snapshot>` to both `audio/ticket` and
+`audio/locate`. A changed recording or transcript requires fresh metadata.
+
+Audiobookshelf chapters and files can have different boundaries.
+For split recordings, choose `?track=` using `audiobook.track_starts`
+in milliseconds and subtract that file's start when seeking. Sync proxies
+byte ranges and rechecks the snapshot on each request. Requests with
+`If-Range` receive the full file because Sync cannot validate the remote bytes.
 
 A token with `library-upload` can add an audiobook to a book that has
 none: `POST /v1/books/{id}/audiobook` with the `.m4b` in a multipart
@@ -1507,7 +1537,12 @@ Under `/{source}/{snapshot}`, request `/tracks/{track}`
 with a zero-based track index and HTTP Range, or `/map` for the cues.
 A stale snapshot returns 404. Rediscover before resuming. No URL needs a
 ticket. Audiobookshelf files are read through the configured account.
-Their revision uses file metadata rather than a digest of remote bytes.
+Within an Audiobookshelf link, adding or replacing a transcript changes
+the snapshot and keeps the recording revision. If the edition, source,
+revision, duration and track starts still match the download, fetch just
+the new map. A split recording can gain more precise track boundaries
+when a transcript arrives. Sync identifies the audio by the ordered file
+metadata. It cannot detect a change to the bytes alone.
 
 `normalization: 0` means audio only. For version 1, check the exact EPUB
 digest and resolve each quote at its UTF-16 offsets in NFC block text
@@ -1518,7 +1553,7 @@ All times are absolute milliseconds, end exclusive. Subtract the track
 start to seek within a track. Leave gaps unmarked. Use the passage alone
 when no verified word is present.
 
-Allow in-progress Audiobookshelf transcription jobs to finish before upgrading
+Allow in-progress Audiobookshelf narration jobs to finish before upgrading
 Sync. Job validation now includes track durations, so an older job can report
 that its pairing changed. For split recordings, Sync checks durations per
 file and uses the transcript's track boundaries and final end for playback.
@@ -1540,6 +1575,15 @@ split away rather than interpreted, so nothing you can type changes how
 the query is read, and a query made only of punctuation matches nothing
 instead of erroring. Case and diacritics are folded, so `emile` finds
 `Émile`.
+
+With both `library-read` and `sync`, add `&personal=true` to match the
+reader's corrected titles and authors before the result limit. The
+response adds `display_overrides`, keyed by returned book ID. Apply its
+optional `title` and `author` to the search display only. An empty author
+hides the credit. An empty title is omitted, leaving the catalog title
+visible. Keep the original `books` values for identity matching and the
+original facet names for filtering. Without `personal=true`, search uses
+the catalog even if the token has both scopes.
 
 The answer is unpaged:
 
@@ -2178,8 +2222,8 @@ new preview. The assistant client is responsible for obtaining approval.
 With Audiobookshelf enabled, use `search_audiobooks` with a `query`
 to find up to 25 unlinked recordings. Pass an `item_id` and the library
 EPUB’s `book_id` to `link_audiobook`. Check the recording and edition
-before approving progress sync. A link may still need chapter mapping
-on the book page. An existing link must be managed there.
+before approving progress sync. Generate or upload a transcript on the
+book page to start syncing. An existing link must be managed there.
 
 `edit_vocabulary` uses the pair `language`, `normalized` from
 `list_vocabulary`. Choose `add` with a display `word`, `edit` to change

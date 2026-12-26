@@ -1,6 +1,7 @@
 package api
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +27,7 @@ import (
 	"github.com/chmouel/liseur-sync/internal/epub"
 	"github.com/chmouel/liseur-sync/internal/m4b"
 	"github.com/chmouel/liseur-sync/internal/store"
+	"golang.org/x/net/http/httpguts"
 )
 
 // AudiobookFiles opens one file behind a catalog audiobook under its
@@ -81,13 +84,14 @@ func (s *Server) audioTicketKey() [32]byte {
 }
 
 type audioTicketPayload struct {
-	Kind         string `json:"k"`
-	AuthID       string `json:"aid"`
-	UserID       string `json:"uid"`
-	BookID       string `json:"bid"`
-	AudiobookID  string `json:"abid"`
-	AudiobookSHA string `json:"sha"`
-	ExpiresUnix  int64  `json:"exp"`
+	Kind          string `json:"k"`
+	AuthID        string `json:"aid"`
+	UserID        string `json:"uid"`
+	BookID        string `json:"bid"`
+	AudiobookID   string `json:"abid"`
+	AudiobookSHA  string `json:"sha"`
+	ShelfSnapshot string `json:"shelf,omitempty"`
+	ExpiresUnix   int64  `json:"exp"`
 }
 
 func (s *Server) signAudioTicket(p audioTicketPayload) (string, error) {
@@ -126,7 +130,7 @@ func (s *Server) verifyAudioTicket(ticket string, now time.Time) (audioTicketPay
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return audioTicketPayload{}, false
 	}
-	if p.UserID == "" || p.AuthID == "" || p.BookID == "" || p.AudiobookID == "" || p.AudiobookSHA == "" {
+	if p.UserID == "" || p.AuthID == "" || p.BookID == "" || p.AudiobookID == "" || (p.ShelfSnapshot == "" && p.AudiobookSHA == "") {
 		return audioTicketPayload{}, false
 	}
 	if now.Unix() >= p.ExpiresUnix {
@@ -155,8 +159,16 @@ func RedactAudioStreamPath(p string) string {
 	return prefix + "[REDACTED]"
 }
 
+type localAudioUse int
+
+const (
+	audioAlignment localAudioUse = iota
+	audioStream
+	audioPreview
+)
+
 func (s *Server) loadActiveBookAudiobook(
-	w http.ResponseWriter, r *http.Request, viewerID, bookID string, preview bool,
+	w http.ResponseWriter, r *http.Request, viewerID, bookID string, use localAudioUse,
 ) (store.CatalogBook, store.BookAudiobook, store.CatalogAudiobook, audiomap.Mapping, bool) {
 	if bookID == "" || len(bookID) > maxFolderIDBytes {
 		writeError(w, http.StatusNotFound, "book not found")
@@ -171,7 +183,11 @@ func (s *Server) loadActiveBookAudiobook(
 		writeError(w, http.StatusGone, "no active file for this book")
 		return store.CatalogBook{}, store.BookAudiobook{}, store.CatalogAudiobook{}, audiomap.Mapping{}, false
 	}
-	link, ab, err := s.St.BookAudiobookByBookID(r.Context(), viewerID, bookID)
+	query := s.St.BookAudiobookHeader
+	if use == audioAlignment {
+		query = s.St.BookAudiobookByBookID
+	}
+	link, ab, err := query(r.Context(), viewerID, bookID)
 	if err != nil {
 		writeCatalogError(w, err, "no linked audiobook for this book")
 		return store.CatalogBook{}, store.BookAudiobook{}, store.CatalogAudiobook{}, audiomap.Mapping{}, false
@@ -181,14 +197,14 @@ func (s *Server) loadActiveBookAudiobook(
 		return store.CatalogBook{}, store.BookAudiobook{}, store.CatalogAudiobook{}, audiomap.Mapping{}, false
 	}
 	// The details page can play unaligned tracks without writing a position.
-	unmappedPreview := preview && ab.Split() && link.State == store.BookAudiobookUnmapped
+	unmappedPreview := use == audioPreview && ab.Split() && link.State == store.BookAudiobookUnmapped
 	if (link.State != store.BookAudiobookActive && !unmappedPreview) ||
 		link.EditionSHA != book.ContentSHA256 || link.AudiobookSHA != ab.ContentSHA256 ||
 		link.MappingKey != audiomap.CatalogMappingKey(book, ab) {
 		writeError(w, http.StatusNotFound, "audiobook is not aligned to this book")
 		return store.CatalogBook{}, store.BookAudiobook{}, store.CatalogAudiobook{}, audiomap.Mapping{}, false
 	}
-	if unmappedPreview {
+	if use != audioAlignment {
 		return book, link, ab, audiomap.Mapping{}, true
 	}
 	var mapping audiomap.Mapping
@@ -199,6 +215,70 @@ func (s *Server) loadActiveBookAudiobook(
 	return book, link, ab, mapping, true
 }
 
+type readerAudiobook struct {
+	ID          string        `json:"id"`
+	Title       string        `json:"title"`
+	Authors     []string      `json:"authors"`
+	Narrators   []string      `json:"narrators"`
+	SeriesName  string        `json:"series_name"`
+	Duration    float64       `json:"duration_seconds"`
+	Chapters    []m4b.Chapter `json:"chapters"`
+	Split       bool          `json:"split"`
+	ContentSHA  string        `json:"content_sha256,omitempty"`
+	Snapshot    string        `json:"snapshot,omitempty"`
+	TrackStarts []int64       `json:"track_starts,omitempty"`
+}
+
+func (s *Server) shelfRecording(ctx context.Context, userID, bookID string, track bool) (store.CatalogBook, *recording) {
+	book, err := s.St.CatalogBookByID(ctx, userID, bookID)
+	if err != nil || book.Status != store.BookActive || book.ContentSHA256 == "" {
+		return store.CatalogBook{}, nil
+	}
+	return book, s.recording(ctx, userID, book, "audiobookshelf", track)
+}
+
+// Only discovery may select an Audiobookshelf recording without a snapshot.
+// A seek or renewed ticket must still refer to the passages on screen.
+func (s *Server) readerAudio(w http.ResponseWriter, r *http.Request, userID string, use localAudioUse) (store.CatalogBook, readerAudiobook, string, audiomap.Mapping, bool) {
+	bookID := r.PathValue("id")
+	q := r.URL.Query()
+	var audio readerAudiobook
+	source := q.Get("source")
+	if source == "audiobookshelf" {
+		if r.Method == http.MethodPost && q.Get("snapshot") == "" {
+			writeError(w, 400, "Audiobookshelf snapshot required")
+			return store.CatalogBook{}, audio, "", audiomap.Mapping{}, false
+		}
+		book, rec := s.shelfRecording(r.Context(), userID, bookID, false)
+		if rec == nil || rec.Normalization != 1 || (q.Has("snapshot") && rec.Snapshot != q.Get("snapshot")) {
+			writeError(w, 404, "no current Audiobookshelf transcript")
+			return book, audio, "", audiomap.Mapping{}, false
+		}
+		audio = readerAudiobook{
+			ID: rec.item.ID, Title: rec.Title, Authors: rec.item.Authors, Narrators: rec.item.Narrators,
+			Duration: float64(rec.Duration) / 1000, Chapters: rec.item.Chapters, Split: len(rec.Starts) > 1,
+			Snapshot: rec.Snapshot, TrackStarts: rec.Starts,
+		}
+		return book, audio, source, rec.mapping, true
+	}
+	if source != "" || q.Has("snapshot") {
+		writeError(w, 400, "invalid audio source")
+		return store.CatalogBook{}, audio, "", audiomap.Mapping{}, false
+	}
+	book, link, ab, mapping, ok := s.loadActiveBookAudiobook(w, r, userID, bookID, use)
+	if !ok {
+		return book, audio, "", mapping, false
+	}
+	audio = readerAudiobook{
+		ID: ab.ID, Title: ab.Title, SeriesName: ab.SeriesName, Duration: ab.DurationSeconds,
+		Split: ab.Split(), ContentSHA: ab.ContentSHA256,
+	}
+	_ = json.Unmarshal(ab.AuthorsJSON, &audio.Authors)
+	_ = json.Unmarshal(ab.NarratorsJSON, &audio.Narrators)
+	_ = json.Unmarshal(ab.ChaptersJSON, &audio.Chapters)
+	return book, audio, link.Source, mapping, true
+}
+
 // HandleBookAudioInfo implements GET /v1/books/{id}/audio/info.
 func (s *Server) HandleBookAudioInfo(w http.ResponseWriter, r *http.Request) {
 	tok, ok := auth.TokenFrom(r)
@@ -206,25 +286,18 @@ func (s *Server) HandleBookAudioInfo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
-	book, link, ab, mapping, ok := s.loadActiveBookAudiobook(w, r, tok.UserID, r.PathValue("id"), false)
+	book, audio, source, mapping, ok := s.readerAudio(w, r, tok.UserID, audioAlignment)
 	if !ok {
 		return
 	}
-
-	var authors []string
-	_ = json.Unmarshal(ab.AuthorsJSON, &authors)
-	if authors == nil {
-		authors = []string{}
+	if audio.Authors == nil {
+		audio.Authors = []string{}
 	}
-	var narrators []string
-	_ = json.Unmarshal(ab.NarratorsJSON, &narrators)
-	if narrators == nil {
-		narrators = []string{}
+	if audio.Narrators == nil {
+		audio.Narrators = []string{}
 	}
-	var chapters []m4b.Chapter
-	_ = json.Unmarshal(ab.ChaptersJSON, &chapters)
-	if chapters == nil {
-		chapters = []m4b.Chapter{}
+	if audio.Chapters == nil {
+		audio.Chapters = []m4b.Chapter{}
 	}
 
 	var audioTime *float64
@@ -242,22 +315,19 @@ func (s *Server) HandleBookAudioInfo(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	w.Header().Set("Cache-Control", "private, no-store")
-	writeJSON(w, http.StatusOK, map[string]any{
-		"book_id": book.ID,
-		"audiobook": map[string]any{
-			"id":               ab.ID,
-			"title":            ab.Title,
-			"authors":          authors,
-			"narrators":        narrators,
-			"series_name":      ab.SeriesName,
-			"duration_seconds": ab.DurationSeconds,
-			"chapters":         chapters,
-			"split":            ab.Split(),
-			"content_sha256":   ab.ContentSHA256,
-		},
+	// The web player follows quotes. The recording map serves exact UTF-16
+	// offsets and word timings to clients that need them.
+	mapping.Segments = slices.Clone(mapping.Segments)
+	for i := range mapping.Segments {
+		seg := &mapping.Segments[i]
+		seg.Words = nil
+		seg.StartOffset, seg.EndOffset = 0, 0
+	}
+	info := map[string]any{
+		"book_id":   book.ID,
+		"audiobook": audio,
 		"mapping": map[string]any{
-			"source":         link.Source,
+			"source":         source,
 			"transcribed":    mapping.Transcribed,
 			"segments":       mapping.Segments,
 			"resources":      mapping.Resources,
@@ -265,7 +335,30 @@ func (s *Server) HandleBookAudioInfo(w http.ResponseWriter, r *http.Request) {
 		},
 		"audio_time":  audioTime,
 		"progression": progression,
-	})
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	// A book's passage quotes can still span several megabytes.
+	w.Header().Add("Vary", "Accept-Encoding")
+	if !mapping.Transcribed {
+		writeJSON(w, http.StatusOK, info)
+		return
+	}
+	data, err := json.Marshal(info)
+	if err != nil {
+		writeError(w, 500, "could not encode audiobook metadata")
+		return
+	}
+	// Fetch exposes decompressed bytes even when Content-Length counts gzip bytes.
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Uncompressed-Content-Length", strconv.Itoa(len(data)))
+	if httpguts.HeaderValuesContainsToken(r.Header.Values("Accept-Encoding"), "gzip") {
+		w.Header().Set("Content-Encoding", "gzip")
+		z := gzip.NewWriter(w)
+		_, _ = z.Write(data)
+		_ = z.Close()
+		return
+	}
+	_, _ = w.Write(data)
 }
 
 // HandleCreateBookAudioTicket implements POST /v1/books/{id}/audio/ticket.
@@ -275,9 +368,29 @@ func (s *Server) HandleCreateBookAudioTicket(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
-	book, _, ab, _, ok := s.loadActiveBookAudiobook(w, r, tok.UserID, r.PathValue("id"), false)
+	var req struct {
+		Locator json.RawMessage `json:"locator"`
+	}
+	if r.ContentLength != 0 && decodeBatch(w, r, 64<<10, &req) {
+		return
+	}
+	use := audioStream
+	if len(req.Locator) > 0 {
+		if req.Locator[0] != '{' {
+			writeError(w, 400, "locator must be an object")
+			return
+		}
+		use = audioAlignment
+	}
+	book, audio, _, mapping, ok := s.readerAudio(w, r, tok.UserID, use)
 	if !ok {
 		return
+	}
+	out := make(map[string]any)
+	if len(req.Locator) > 0 {
+		if at, matched := s.audioTimeForPage(r.Context(), book, mapping, req.Locator, nil); matched {
+			out["audio_time"] = at
+		}
 	}
 	now := time.Now().UTC()
 	expiresAt := now.Add(audioTicketTTL)
@@ -289,23 +402,23 @@ func (s *Server) HandleCreateBookAudioTicket(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	ticket, err := s.signAudioTicket(audioTicketPayload{
-		Kind:         "token",
-		AuthID:       tok.ID,
-		UserID:       tok.UserID,
-		BookID:       book.ID,
-		AudiobookID:  ab.ID,
-		AudiobookSHA: ab.ContentSHA256,
-		ExpiresUnix:  expiresAt.Unix(),
+		Kind:          "token",
+		AuthID:        tok.ID,
+		UserID:        tok.UserID,
+		BookID:        book.ID,
+		AudiobookID:   audio.ID,
+		AudiobookSHA:  audio.ContentSHA,
+		ShelfSnapshot: audio.Snapshot,
+		ExpiresUnix:   expiresAt.Unix(),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "ticket creation failed")
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	writeJSON(w, http.StatusOK, map[string]any{
-		"stream_url": "v1/books/" + url.PathEscape(book.ID) + "/audio/stream/" + ticket,
-		"expires_at": expiresAt.Format(time.RFC3339Nano),
-	})
+	out["stream_url"] = "v1/books/" + url.PathEscape(book.ID) + "/audio/stream/" + ticket
+	out["expires_at"] = expiresAt.Format(time.RFC3339Nano)
+	writeJSON(w, http.StatusOK, out)
 }
 
 // HandleStreamBookAudioTicket implements GET and HEAD
@@ -321,34 +434,52 @@ func (s *Server) HandleStreamBookAudioTicket(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusUnauthorized, "stream ticket credential has been revoked")
 		return
 	}
+	if payload.ShelfSnapshot != "" {
+		_, rec := s.shelfRecording(r.Context(), payload.UserID, payload.BookID, true)
+		if rec == nil || rec.Snapshot != payload.ShelfSnapshot {
+			writeError(w, 404, "recording unavailable")
+			return
+		}
+		index, ok := audioTrackIndex(w, r, len(rec.Starts) > 1)
+		if !ok {
+			return
+		}
+		if index >= len(rec.Starts) {
+			writeError(w, 400, "invalid audio track")
+			return
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		s.serveShelfTrack(w, r, rec, index)
+		return
+	}
 	s.ServeBookAudio(w, r, payload.UserID, payload.BookID, payload.AudiobookID, payload.AudiobookSHA)
 }
 
 func (s *Server) isAudioTicketAuthActive(ctx context.Context, p audioTicketPayload, now time.Time) bool {
-	if _, err := s.St.UserByID(ctx, p.UserID); err != nil {
+	if p.Kind != "token" {
 		return false
 	}
-	switch p.Kind {
-	case "token":
-		toks, err := s.St.ListTokens(ctx, p.UserID)
-		if err != nil {
-			return false
-		}
-		for _, t := range toks {
-			if t.ID == p.AuthID {
-				if t.RevokedAt != nil {
-					return false
-				}
-				if t.ExpiresAt != nil && !t.ExpiresAt.After(now) {
-					return false
-				}
-				return t.Scopes.Allows(store.ScopeLibraryRead)
-			}
-		}
-		return false
-	default:
-		return false
+	allowed, err := s.St.TokenAllows(ctx, p.UserID, p.AuthID, store.ScopeLibraryRead, now)
+	return err == nil && allowed
+}
+
+func audioTrackIndex(w http.ResponseWriter, r *http.Request, split bool) (int, bool) {
+	indices, selected := r.URL.Query()["track"]
+	if !split && !selected {
+		return 0, true
 	}
+	if !split || len(indices) != 1 {
+		writeError(w, http.StatusBadRequest, "select one track for a split audiobook")
+		return 0, false
+	}
+	i, err := strconv.Atoi(indices[0])
+	if err != nil || i < 0 {
+		writeError(w, http.StatusBadRequest, "invalid audio track")
+		return 0, false
+	}
+	return i, true
 }
 
 // ServeBookAudio streams a linked audio file with HTTP Range and strong
@@ -372,7 +503,11 @@ func (s *Server) serveBookAudio(
 		writeError(w, http.StatusServiceUnavailable, "content storage is unavailable")
 		return
 	}
-	_, _, ab, _, ok := s.loadActiveBookAudiobook(w, r, viewerID, bookID, !attachment && expectedAudiobookID == "")
+	use := audioStream
+	if !attachment && expectedAudiobookID == "" {
+		use = audioPreview
+	}
+	_, _, ab, _, ok := s.loadActiveBookAudiobook(w, r, viewerID, bookID, use)
 	if !ok {
 		return
 	}
@@ -385,19 +520,17 @@ func (s *Server) serveBookAudio(
 		writeError(w, http.StatusNotFound, "no single-file audiobook")
 		return
 	}
-	indices, selected := r.URL.Query()["track"]
-	if ab.Split() || selected {
-		if !ab.Split() || len(indices) != 1 {
-			writeError(w, http.StatusBadRequest, "select one track for a split audiobook")
-			return
-		}
+	i, ok := audioTrackIndex(w, r, ab.Split())
+	if !ok {
+		return
+	}
+	if ab.Split() {
 		tracks, err := content.RecordingFiles(ab)
 		if err != nil {
 			writeError(w, http.StatusConflict, "invalid recording")
 			return
 		}
-		i, err := strconv.Atoi(indices[0])
-		if err != nil || i < 0 || i >= len(tracks) {
+		if i >= len(tracks) {
 			writeError(w, http.StatusBadRequest, "invalid audio track")
 			return
 		}
@@ -447,7 +580,7 @@ func (s *Server) HandleBookAudioLocate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
-	book, _, ab, mapping, ok := s.loadActiveBookAudiobook(w, r, tok.UserID, r.PathValue("id"), false)
+	book, audio, _, mapping, ok := s.readerAudio(w, r, tok.UserID, audioAlignment)
 	if !ok {
 		return
 	}
@@ -464,8 +597,8 @@ func (s *Server) HandleBookAudioLocate(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "audio_time must be a non-negative number")
 			return
 		}
-		if ab.DurationSeconds > 0 && t > ab.DurationSeconds {
-			t = ab.DurationSeconds
+		if audio.Duration > 0 && t > audio.Duration {
+			t = audio.Duration
 		}
 		bookProg, seg, matched := mapping.ToBook(t)
 		if !matched {
@@ -500,29 +633,14 @@ func (s *Server) HandleBookAudioLocate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	locHref, _, locTotalProg, locChapProg := parseLocateInput(req.Locator)
-	prog := -1.0
 	if req.Progression != nil {
 		p := *req.Progression
 		if math.IsNaN(p) || math.IsInf(p, 0) || p < 0 || p > 1 {
 			writeError(w, http.StatusBadRequest, "progression must be in [0, 1]")
 			return
 		}
-		prog = p
-	} else if locTotalProg >= 0 {
-		prog = locTotalProg
-	} else if locHref != "" && locChapProg >= 0 {
-		cleanHref := stripHrefFrag(locHref)
-		for _, resource := range mapping.Resources {
-			if stripHrefFrag(resource.Href) == cleanHref {
-				prog = resource.Start + locChapProg*(resource.End-resource.Start)
-				break
-			}
-		}
 	}
-	audioTime, matched, _ := mapping.ToAudioLocator(prog, req.Locator, func(href string) ([]byte, error) {
-		return s.readBookResource(r.Context(), book, href)
-	})
+	audioTime, matched := s.audioTimeForPage(r.Context(), book, mapping, req.Locator, req.Progression)
 	if !matched {
 		writeError(w, http.StatusNotFound, "no mapped audio timestamp for this book position")
 		return
@@ -535,6 +653,28 @@ func (s *Server) HandleBookAudioLocate(w http.ResponseWriter, r *http.Request) {
 		"progression": prog,
 		"segment":     seg,
 	})
+}
+
+func (s *Server) audioTimeForPage(ctx context.Context, book store.CatalogBook, mapping audiomap.Mapping, locator json.RawMessage, progression *float64) (float64, bool) {
+	locHref, _, locTotalProg, locChapProg := parseLocateInput(locator)
+	prog := -1.0
+	if progression != nil {
+		prog = *progression
+	} else if locTotalProg >= 0 {
+		prog = locTotalProg
+	} else if locHref != "" && locChapProg >= 0 {
+		cleanHref := stripHrefFrag(locHref)
+		for _, resource := range mapping.Resources {
+			if stripHrefFrag(resource.Href) == cleanHref {
+				prog = resource.Start + locChapProg*(resource.End-resource.Start)
+				break
+			}
+		}
+	}
+	audioTime, matched, _ := mapping.ToAudioLocator(prog, locator, func(href string) ([]byte, error) {
+		return s.readBookResource(ctx, book, href)
+	})
+	return audioTime, matched
 }
 
 func (s *Server) readBookResource(ctx context.Context, book store.CatalogBook, href string) ([]byte, error) {

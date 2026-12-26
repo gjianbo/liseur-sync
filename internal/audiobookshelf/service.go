@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,7 +24,6 @@ type Service struct {
 }
 
 type ItemView struct {
-	Adjustment       AdjustmentView
 	Suggestions      []Suggestion
 	AudioMissing     bool
 	BookTitle        string
@@ -34,7 +34,6 @@ type ItemView struct {
 	Item             Item
 	Link             *store.AudiobookLink
 	Mapping          Mapping
-	LinearAllowed    bool
 	RemoteProgress   *Progress
 	LocalProgression *float64
 }
@@ -55,6 +54,18 @@ func (s *Service) account(ctx context.Context, userID string) (store.User, error
 		return store.User{}, store.ErrNotFound
 	}
 	return u, nil
+}
+
+// EnabledFor checks the configured local account without contacting Audiobookshelf.
+func (s *Service) EnabledFor(ctx context.Context, userID string) (bool, error) {
+	if s == nil || userID == "" {
+		return false, nil
+	}
+	_, err := s.account(ctx, userID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (s *Service) links(ctx context.Context, userID, peer string) (map[string]store.AudiobookLink, error) {
@@ -82,23 +93,34 @@ func (s *Service) chapters(ctx context.Context, book store.CatalogBook) ([]BookC
 	return BookAnchors(pub.Index(ctx, 100000), func(href string) ([]byte, error) { return pub.Resource(ctx, href) })
 }
 
-func (s *Service) mapping(ctx context.Context, book store.CatalogBook, item Item, linear bool) (Mapping, bool, error) {
-	if err := validateAudio(item.Chapters, item.Duration); err != nil {
-		return Mapping{}, false, err
+func (s *Service) validatePair(ctx context.Context, book store.CatalogBook, item Item, validated bool) error {
+	if !finite(item.Duration) || item.Duration <= 0 {
+		return store.ErrInvalidInput
 	}
-	chapters, resources, err := s.chapters(ctx, book)
-	if err != nil {
-		return Mapping{}, false, err
-	}
-	m, err := Align(chapters, resources, item.Chapters, item.Duration)
-	allowed := errors.Is(err, ErrNoAlignment) && finite(item.Duration) && item.Duration > 0
-	if linear {
-		if !allowed {
-			return Mapping{}, false, store.ErrInvalidInput
+	// An unchanged edition already passed anchor validation. Still open the
+	// rooted file on every poll to catch missing or replaced publications.
+	if validated && s.loadBook == nil {
+		f, _, err := content.NewFiles(s.Store).OpenBook(ctx, book)
+		if err != nil {
+			return err
 		}
-		return LinearMapping(resources, item.Duration), allowed, nil
+		return f.Close()
 	}
-	return m, allowed, err
+	_, _, err := s.chapters(ctx, book)
+	return err
+}
+
+// Show older chapter and percentage links as pending even before the next poll.
+func transcriptMapping(l *store.AudiobookLink) Mapping {
+	var m Mapping
+	if l.State == store.AudiobookLinkActive {
+		if json.Unmarshal(l.Mapping, &m) == nil && m.Transcribed && len(m.Segments) > 0 {
+			return m
+		}
+		l.State = store.AudiobookLinkNeedsMapping
+		l.Mapping = nil
+	}
+	return Mapping{}
 }
 
 func (s *Service) View(ctx context.Context, userID string) ([]ItemView, error) {
@@ -147,6 +169,7 @@ func (s *Service) MatchView(ctx context.Context, userID, itemID string, suggesti
 	for _, link := range links {
 		if link.ItemID == itemID {
 			rows[0].Link = &link
+			rows[0].Mapping = transcriptMapping(&link)
 		} else {
 			rows = append(rows, ItemView{Link: &link})
 		}
@@ -166,8 +189,7 @@ func (s *Service) BookView(ctx context.Context, userID, bookID string) (*ItemVie
 	return s.bookView(ctx, userID, bookID, false)
 }
 
-// PlaybackItem revalidates the account and files without computing a progress
-// adjustment or decoding the transcript for each range request.
+// PlaybackItem revalidates the account and files without loading the transcript.
 func (s *Service) PlaybackItem(ctx context.Context, userID, bookID string) (*ItemView, error) {
 	return s.bookView(ctx, userID, bookID, true)
 }
@@ -181,7 +203,11 @@ func (s *Service) bookView(ctx context.Context, userID, bookID string, playback 
 		return nil, err
 	}
 	peer := PeerIdentity(s.Cfg.BaseURL, me.ID)
-	links, err := s.Store.AudiobookLinksForBook(ctx, userID, peer, bookID)
+	query := s.Store.AudiobookLinksForBook
+	if playback {
+		query = s.Store.AudiobookLinkHeaders
+	}
+	links, err := query(ctx, userID, peer, bookID)
 	if err != nil || len(links) == 0 || links[0].BookID != bookID {
 		return nil, err
 	}
@@ -194,9 +220,7 @@ func (s *Service) bookView(ctx context.Context, userID, bookID string, playback 
 		row.Item, err = s.Client.Item(ctx, found.ItemID)
 		return &row, err
 	}
-	if len(found.Mapping) > 0 {
-		_ = json.Unmarshal(found.Mapping, &row.Mapping)
-	}
+	row.Mapping = transcriptMapping(found)
 	now := time.Now().UTC()
 	for _, p := range me.MediaProgress {
 		if p.LibraryItemID == found.ItemID && p.Validate(now) == nil {
@@ -215,22 +239,6 @@ func (s *Service) bookView(ctx context.Context, userID, bookID string, playback 
 		return nil, err
 	}
 	row.Item = item
-	if found.State == store.AudiobookLinkActive {
-		head, err := s.head(ctx, userID, found.WorkID)
-		if err != nil {
-			return nil, err
-		}
-		row.Adjustment = adjustmentView(row, head, now)
-	}
-	if found.State == store.AudiobookLinkNeedsMapping {
-		if book, e := s.Store.CatalogBookByID(ctx, userID, bookID); e == nil {
-			m, linearAllowed, e := s.mapping(ctx, book, item, found.ConfirmedLinear)
-			row.LinearAllowed = linearAllowed
-			if e == nil || errors.Is(e, ErrNoAlignment) {
-				row.Mapping = m
-			}
-		}
-	}
 	return &row, nil
 }
 
@@ -246,7 +254,7 @@ func (s *Service) SearchItems(ctx context.Context, userID, bookID, query string)
 		return nil, err
 	}
 	peer := PeerIdentity(s.Cfg.BaseURL, me.ID)
-	links, err := s.links(ctx, userID, peer)
+	links, err := s.Store.AudiobookLinkHeaders(ctx, userID, peer, "")
 	if err != nil {
 		return nil, err
 	}
@@ -254,10 +262,14 @@ func (s *Service) SearchItems(ctx context.Context, userID, bookID, query string)
 	if err != nil {
 		return nil, err
 	}
+	taken := make(map[string]bool, len(links))
+	for _, link := range links {
+		taken[link.ItemID] = true
+	}
 	terms := store.SearchTerms(query)
 	var out []Item
 	for _, item := range items {
-		if _, taken := links[item.ID]; taken {
+		if taken[item.ID] {
 			continue
 		}
 		if len(terms) > 0 {
@@ -331,28 +343,7 @@ func (s *Service) itemViews(ctx context.Context, userID, peer string, me Me) ([]
 				row.BookCanRead = book.Status == store.BookActive && book.MediaType == "application/epub+zip"
 				bookIDs = append(bookIDs, book.ID)
 			}
-			if len(l.Mapping) > 0 {
-				_ = json.Unmarshal(l.Mapping, &row.Mapping)
-			}
-			if l.State == store.AudiobookLinkNeedsMapping {
-				book, e := s.Store.CatalogBookByID(ctx, userID, l.BookID)
-				if e == nil {
-					expanded, e := s.Client.Item(ctx, item.ID)
-					if e == nil {
-						if len(row.Item.Chapters) == 0 {
-							row.Item.Chapters = expanded.Chapters
-						}
-						if row.Item.Duration == 0 {
-							row.Item.Duration = expanded.Duration
-						}
-						var m Mapping
-						m, row.LinearAllowed, e = s.mapping(ctx, book, expanded, l.ConfirmedLinear)
-						if e == nil || errors.Is(e, ErrNoAlignment) {
-							row.Mapping = m
-						}
-					}
-				}
-			}
+			row.Mapping = transcriptMapping(&l)
 		}
 		out = append(out, row)
 	}
@@ -487,26 +478,15 @@ func (s *Service) newLink(ctx context.Context, userID, peer string, book store.C
 	if book.Status != store.BookActive || book.MediaType != "application/epub+zip" {
 		return store.AudiobookLink{}, store.ErrNotFound
 	}
-	m, _, err := s.mapping(ctx, book, item, false)
-	if err != nil && !errors.Is(err, ErrNoAlignment) {
+	if err := s.validatePair(ctx, book, item, false); err != nil {
 		return store.AudiobookLink{}, err
-	}
-	state := store.AudiobookLinkActive
-	var raw []byte
-	if err != nil {
-		state = store.AudiobookLinkNeedsMapping
-	} else {
-		raw, err = json.Marshal(m)
-		if err != nil {
-			return store.AudiobookLink{}, err
-		}
 	}
 	work, err := ResolveWork(ctx, s.Store, userID, book, time.Now().UTC())
 	if err != nil {
 		return store.AudiobookLink{}, err
 	}
 	return store.AudiobookLink{PeerIdentity: peer, ItemID: item.ID, WorkID: work, BookID: book.ID,
-		EditionSHA: book.ContentSHA256, Source: source, State: state, Mapping: raw,
+		EditionSHA: book.ContentSHA256, Source: source, State: store.AudiobookLinkNeedsMapping,
 		MappingKey: ChaptersKey(book.ContentSHA256, item.Chapters, item.Duration, false)}, nil
 }
 
@@ -523,13 +503,9 @@ func (s *Service) Mutate(ctx context.Context, userID, itemID, generation, action
 		return err
 	}
 	peer := PeerIdentity(s.Cfg.BaseURL, me.ID)
-	links, err := s.links(ctx, userID, peer)
+	l, err := s.Store.AudiobookLinkByItem(ctx, userID, peer, itemID)
 	if err != nil {
 		return err
-	}
-	l, ok := links[itemID]
-	if !ok {
-		return store.ErrNotFound
 	}
 	if l.Generation != generation {
 		return store.ErrConflict
@@ -537,45 +513,7 @@ func (s *Service) Mutate(ctx context.Context, userID, itemID, generation, action
 	if action == "unlink" {
 		return s.Store.DeleteAudiobookLink(ctx, userID, peer, itemID, generation, true)
 	}
-	if action != "confirm" && action != "linear" {
-		return store.ErrInvalidInput
-	}
-	if l.State != store.AudiobookLinkNeedsMapping {
-		return store.ErrConflict
-	}
-	linear := action == "linear" || (action == "confirm" && l.ConfirmedLinear)
-	book, err := s.Store.CatalogBookByID(ctx, userID, l.BookID)
-	if err != nil {
-		return err
-	}
-	if book.Status != store.BookActive {
-		return store.ErrNotFound
-	}
-	item, err := s.Client.Item(ctx, itemID)
-	if err != nil {
-		return err
-	}
-	if l.MappingKey != ChaptersKey(book.ContentSHA256, item.Chapters, item.Duration, l.ConfirmedLinear) {
-		return store.ErrConflict
-	}
-	m, _, err := s.mapping(ctx, book, item, linear)
-	if err != nil {
-		return err
-	}
-	if _, err := s.Store.CatalogBookByID(ctx, userID, book.ID); err != nil {
-		return err
-	}
-	l.Mapping, err = json.Marshal(m)
-	if err != nil {
-		return err
-	}
-	l.ConfirmedLinear = linear
-	l.MappingKey = ChaptersKey(book.ContentSHA256, item.Chapters, item.Duration, l.ConfirmedLinear)
-	l.EditionSHA, l.State = book.ContentSHA256, store.AudiobookLinkActive
-	if _, err := s.account(ctx, userID); err != nil {
-		return err
-	}
-	return s.Store.UpdateAudiobookLink(ctx, userID, l)
+	return store.ErrInvalidInput
 }
 
 func (s *Service) ready(ctx context.Context, userID string, l store.AudiobookLink, expectedSeq int64) error {
@@ -589,12 +527,13 @@ func (s *Service) readyBook(ctx context.Context, userID string, l store.Audioboo
 	if _, err := s.account(ctx, userID); err != nil {
 		return err
 	}
-	links, err := s.links(ctx, userID, l.PeerIdentity)
+	links, err := s.Store.AudiobookLinkHeaders(ctx, userID, l.PeerIdentity, l.BookID)
 	if err != nil {
 		return err
 	}
-	current, ok := links[l.ItemID]
-	if !ok || current.Generation != l.Generation || current.State != store.AudiobookLinkActive {
+	if !slices.ContainsFunc(links, func(current store.AudiobookLink) bool {
+		return current.ItemID == l.ItemID && current.Generation == l.Generation && current.State == store.AudiobookLinkActive
+	}) {
 		return store.ErrConflict
 	}
 	book, err := s.Store.CatalogBookByID(ctx, userID, l.BookID)
@@ -659,12 +598,12 @@ func (s *Service) head(ctx context.Context, userID, workID string) (workHead, er
 	return out, nil
 }
 
-func (s *Service) revalidate(ctx context.Context, userID string, l store.AudiobookLink, item Item) (store.AudiobookLink, error) {
+func (s *Service) revalidate(ctx context.Context, userID string, l store.AudiobookLink, item Item) (store.AudiobookLink, Mapping, error) {
 	book, err := s.Store.CatalogBookByID(ctx, userID, l.BookID)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && book.Status != store.BookActive) {
 		ids, e := s.Store.WorkBookIDs(ctx, userID, l.WorkID)
 		if e != nil {
-			return l, e
+			return l, Mapping{}, e
 		}
 		for _, id := range ids {
 			candidate, e := s.Store.CatalogBookByID(ctx, userID, id)
@@ -675,45 +614,59 @@ func (s *Service) revalidate(ctx context.Context, userID string, l store.Audiobo
 		}
 	}
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return l, err
+		return l, Mapping{}, err
 	}
-	state := l.State
+	original := l.State
+	var m Mapping
 	changed := false
 	if err != nil || book.Status != store.BookActive {
-		state = store.AudiobookLinkSuspended
+		l.State = store.AudiobookLinkSuspended
 	} else {
 		key := ChaptersKey(book.ContentSHA256, item.Chapters, item.Duration, l.ConfirmedLinear)
-		_, _, e := s.mapping(ctx, book, item, l.ConfirmedLinear)
-		if e != nil && !errors.Is(e, ErrNoAlignment) {
-			state = store.AudiobookLinkSuspended
-		} else if key != l.MappingKey || book.ID != l.BookID {
-			changed = true
-			l.BookID, l.EditionSHA, l.MappingKey = book.ID, book.ContentSHA256, key
-			// A recomputed alignment is only a preview until the reader
-			// confirms it, so it is not stored here; View derives it for
-			// display and Mutate recomputes it on confirmation. Keeping it
-			// would let a later suspension look like a confirmed mapping.
-			l.Mapping = nil
-			state = store.AudiobookLinkNeedsMapping
-		} else if state == store.AudiobookLinkSuspended {
-			state = store.AudiobookLinkActive
-			if len(l.Mapping) == 0 {
-				state = store.AudiobookLinkNeedsMapping
+		editionChanged := book.ID != l.BookID || book.ContentSHA256 != l.EditionSHA
+		validated := !editionChanged && l.State != store.AudiobookLinkSuspended
+		if e := s.validatePair(ctx, book, item, validated); e != nil {
+			l.State = store.AudiobookLinkSuspended
+		} else {
+			if l.State != store.AudiobookLinkNeedsMapping {
+				l.State = store.AudiobookLinkActive
+				m = transcriptMapping(&l)
+			}
+			// A chapter edit alone leaves verified passage timings intact.
+			// Split transcripts use their own timeline. The revision covers
+			// every playable track's duration, including rounding differences.
+			sameRecording := m.RecordingRevision != "" && m.RecordingRevision == item.RecordingRevision() &&
+				(m.Duration == item.Duration || len(item.PlaybackFiles()) > 1)
+			if editionChanged || key != l.MappingKey || m.RecordingRevision != "" && !sameRecording {
+				changed = true
+				l.BookID, l.EditionSHA, l.MappingKey = book.ID, book.ContentSHA256, key
+				if editionChanged || !sameRecording {
+					l.Mapping = nil
+					l.State = store.AudiobookLinkNeedsMapping
+				}
 			}
 		}
 	}
-	if state != l.State || changed {
-		l.State = state
-		if err := s.Store.UpdateAudiobookLink(ctx, userID, l); err != nil {
-			return l, err
-		}
-		links, err := s.links(ctx, userID, l.PeerIdentity)
-		if err != nil {
-			return l, err
-		}
-		l = links[l.ItemID]
+	if l.State == store.AudiobookLinkNeedsMapping && l.ConfirmedLinear {
+		l.ConfirmedLinear = false
+		l.MappingKey = ChaptersKey(l.EditionSHA, item.Chapters, item.Duration, false)
+		changed = true
 	}
-	return l, nil
+	if l.State != original || changed {
+		update := s.Store.UpdateAudiobookLink
+		if original == store.AudiobookLinkActive && l.State == original {
+			update = s.Store.AdjustAudiobookMapping
+		}
+		if err := update(ctx, userID, l); err != nil {
+			return l, Mapping{}, err
+		}
+		l, err = s.Store.AudiobookLinkByItem(ctx, userID, l.PeerIdentity, l.ItemID)
+		if err != nil {
+			return l, Mapping{}, err
+		}
+		m = transcriptMapping(&l)
+	}
+	return l, m, nil
 }
 
 func (s *Service) lock(ctx context.Context) error {

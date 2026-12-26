@@ -662,24 +662,33 @@ derived from the capability credential and one in the payload is ignored.
 
 ### 7.4 Audiobookshelf
 
-A link joins an Audiobookshelf item to a work. Sync converts positions
-within matched chapters or passages. A single percentage across the
-recording requires a confirmed whole-book link. Position sync never
+A link joins an Audiobookshelf item to a work. Position exchange
+and session import require a transcript. New links and existing links
+without one stay in `needs_mapping` until the reader generates or uploads
+a transcript. Sync converts positions within verified passages.
+Position sync never
 fetches audio. Imported sessions have origin `audiobookshelf` and count
 toward statistics but not reading pace
-([ADR-0055](adr/0055-following-an-audiobook-on-audiobookshelf.md)).
+([ADR-0055](adr/0055-following-an-audiobook-on-audiobookshelf.md),
+[ADR-0076](adr/0076-audiobookshelf-transcripts.md)).
 Configure the integration in `[audiobookshelf]` or on the administration
 page. Changes take effect on restart
 ([ADR-0062](adr/0062-configuring-audiobookshelf-from-the-admin-page.md)).
 
 ### 7.5 Audiobook transcripts
 
-Readers can upload a liseur-transcribe v1 file or start a job from the
+Readers can upload a liseur-narrate v1 file or start a job from the
 book page. Sync sends paths over a Unix socket only when its `/healthz`
 instance ID matches the HTTP server’s. Otherwise it streams the files.
 For a split local or Audiobookshelf recording, Sync sends an ordered list of
 playable tracks, either as paths or as individual multipart fields.
-Transcribe returns one timeline for the whole recording.
+Narrate returns one timeline for the whole recording.
+
+Over HTTP, Sync pairs with a Narrate server on first contact: when
+`/healthz` reports `paired: false` it calls `POST /pair`, stores the
+returned token in `narrate_pairings` keyed by base URL and sends it as
+a Bearer token from then on. Socket requests need no token, and a server
+without `/pair` is used as before.
 
 Sync caches job IDs so it can resume polling after a restart. Before
 import it rechecks the recording and the reader’s access. A temporary
@@ -692,12 +701,16 @@ ordered segments and discards the raw transcript.
 
 Local timings are shared and bound to both file digests. Audiobookshelf
 timings belong to the account and link generation. The bridge checks the
-item, duration and chapter revision. It has no remote file digest.
+item, duration and ordered playable file metadata. When that metadata
+matches the transcript, chapter edits alone preserve its timings.
+The bridge has no remote file digest.
 
 Positions interpolate within a verified passage in either direction.
 Gaps carry no position. A transcript alone cannot establish completion.
-The reader highlights the mapped quote while the local recording plays
-continuously. Native readers can stream either recording through Sync.
+The web reader highlights the mapped quote during playback. It prefers
+an aligned local recording and otherwise offers a verified Audiobookshelf
+transcript. Its stream tickets bind to the local digest or the same
+Audiobookshelf snapshot native readers use.
 The recordings API binds every range and timing map to the current
 edition, link and recording. It retains normalized UTF-16 passage offsets
 and optional aligned word intervals. See [native playback](integrating.md#native-audiobook-playback).
@@ -729,6 +742,8 @@ Designed as the direct negation of the KoInsight findings.
   registration, health, and adapter-pairing routes. There is no
   anonymous catalog read; CORS is deny-by-default with an explicit
   origin allowlist.
+- Integration settings require an admin session and CSRF token
+  ([ADR-0077](adr/0077-integration-settings.md)).
 - Registration is invite-only. An administrator can also create an account
   directly, and both account and invite creation in the panel re-verify the
   acting administrator's password before minting durable access.

@@ -25,9 +25,11 @@ type absFixture struct {
 	openSessionIDs []string
 	closedSessions []string
 	patches        int
+	hideItem       bool
 	failPage       int
 	bookID         string
 	audio          []Chapter
+	files          []AudioFile
 }
 
 func newABSFixture(t *testing.T, bookTitles, audioTitles []string) *absFixture {
@@ -54,10 +56,14 @@ func newABSFixture(t *testing.T, bookTitles, audioTitles []string) *absFixture {
 		case "/api/libraries":
 			fmt.Fprint(w, `{"libraries":[{"id":"l","mediaType":"book"}]}`)
 		case "/api/libraries/l/items":
+			if f.hideItem {
+				fmt.Fprint(w, `{"total":0,"results":[]}`)
+				return
+			}
 			fmt.Fprint(w, `{"total":1,"results":[{"id":"item","mediaType":"book","media":{"duration":300,"metadata":{"title":"The Book","authorName":"An Author"}}}]}`)
 		case "/api/items/item":
 			write(map[string]any{"id": "item", "mediaType": "book", "media": map[string]any{
-				"duration": float64(len(f.audio) * 100), "chapters": f.audio,
+				"duration": float64(len(f.audio) * 100), "chapters": f.audio, "audioFiles": f.files,
 				"metadata": map[string]any{"title": "The Book", "authorName": "An Author"}}})
 		case "/api/me/progress/item":
 			if r.Method == http.MethodPatch {
@@ -116,6 +122,36 @@ func newABSFixture(t *testing.T, bookTitles, audioTitles []string) *absFixture {
 }
 
 func (f *absFixture) link(t *testing.T) store.AudiobookLink {
+	t.Helper()
+	f.pending(t)
+	return f.attach(t)
+}
+
+func (f *absFixture) attach(t *testing.T) store.AudiobookLink {
+	t.Helper()
+	l := f.linked(t)
+	chapters, resources, err := f.service.loadBook(t.Context(), store.CatalogBook{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Align(chapters, resources, f.audio, float64(len(f.audio)*100))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Transcribed = true
+	m.RecordingRevision = Item{AudioFiles: f.files}.RecordingRevision()
+	l.Mapping, err = json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.State = store.AudiobookLinkActive
+	if err := f.st.UpdateAudiobookLink(t.Context(), f.user.ID, l); err != nil {
+		t.Fatal(err)
+	}
+	return f.linked(t)
+}
+
+func (f *absFixture) pending(t *testing.T) store.AudiobookLink {
 	t.Helper()
 	if err := f.service.Link(t.Context(), f.user.ID, "item", f.bookID); err != nil {
 		t.Fatal(err)
@@ -255,16 +291,16 @@ func TestPartialRecordingNeverCompletesEbook(t *testing.T) {
 			l := f.link(t)
 			f.read(t, l, .1, time.Now().Add(-time.Hour))
 			f.remote(time.Now().Add(-time.Minute), 1, true)
-			if rep := f.pass(t); rep.Pulled != 1 {
-				t.Fatalf("pull: %+v", rep)
+			if rep := f.pass(t); rep.Pulled != 0 {
+				t.Fatalf("end outside verified passages moved the ebook: %+v", rep)
 			}
 			head, _ := f.service.head(t.Context(), f.user.ID, l.WorkID)
-			if head.position.Progression > .998 {
+			if head.position.Progression != .1 {
 				t.Fatalf("partial completion: %v", head.position.Progression)
 			}
 			f.pass(t)
 			if f.patches != 0 {
-				t.Fatal("capped position pushed back")
+				t.Fatal("unmapped end pushed back")
 			}
 		})
 	}
@@ -323,6 +359,7 @@ func TestSessionImportKeepsMappingAndAttribution(t *testing.T) {
 	if err := f.service.Link(t.Context(), f.user.ID, "item", otherBook); err != nil {
 		t.Fatal(err)
 	}
+	f.attach(t)
 	if rep = f.pass(t); rep.Imported != 0 {
 		t.Fatal("relink replay imported again")
 	}
@@ -345,7 +382,7 @@ func TestSessionImportKeepsMappingAndAttribution(t *testing.T) {
 
 func TestPausedLinkIsNotReplacedByAutomaticMatch(t *testing.T) {
 	f := newABSFixture(t, []string{"Chapter 1"}, []string{"Unnumbered Track"})
-	l := f.link(t)
+	l := f.pending(t)
 	if l.State != store.AudiobookLinkNeedsMapping {
 		t.Fatalf("state: %+v", l)
 	}
@@ -358,11 +395,10 @@ func TestPausedLinkIsNotReplacedByAutomaticMatch(t *testing.T) {
 	if _, err := f.service.View(t.Context(), other.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("other reader: %v", err)
 	}
-	if err := f.service.Mutate(t.Context(), f.user.ID, l.ItemID, l.Generation, "linear"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(f.linked(t).Mapping), `"linear":true`) {
-		t.Fatal("linear confirmation missing")
+	for _, action := range []string{"linear", "confirm"} {
+		if err := f.service.Mutate(t.Context(), f.user.ID, l.ItemID, l.Generation, action); !errors.Is(err, store.ErrInvalidInput) {
+			t.Fatal(action, err)
+		}
 	}
 }
 
@@ -451,6 +487,22 @@ func TestFutureSessionIsRetriedAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestMissingItemPreservesTranscript(t *testing.T) {
+	titles := []string{"Chapter 1", "Chapter 2"}
+	f := newABSFixture(t, titles, titles)
+	l := f.link(t)
+	f.hideItem = true
+	f.pass(t)
+	if got := f.linked(t); got.State != store.AudiobookLinkSuspended || string(got.Mapping) != string(l.Mapping) {
+		t.Fatal("suspending the missing recording lost its transcript")
+	}
+	f.hideItem = false
+	f.pass(t)
+	if got := f.linked(t); got.State != store.AudiobookLinkActive || string(got.Mapping) != string(l.Mapping) {
+		t.Fatal("the restored recording lost its transcript")
+	}
+}
+
 func TestRevokedGrantPausesLinkWithoutWrites(t *testing.T) {
 	titles := []string{"Chapter 1", "Chapter 2"}
 	f := newABSFixture(t, titles, titles)
@@ -523,7 +575,7 @@ func TestRemoteSeekBackIsNotAnEcho(t *testing.T) {
 	}
 }
 
-func TestSuspendedPreviewNeedsConfirmationAgain(t *testing.T) {
+func TestChangedRecordingStillNeedsTranscriptAfterSuspension(t *testing.T) {
 	f := newABSFixture(t,
 		[]string{"Chapter 1", "Chapter 2", "Chapter 3"},
 		[]string{"Chapter 1", "Chapter 2"})
@@ -538,18 +590,6 @@ func TestSuspendedPreviewNeedsConfirmationAgain(t *testing.T) {
 	if l.State != store.AudiobookLinkNeedsMapping || len(l.Mapping) != 0 {
 		t.Fatalf("remap: %+v", l)
 	}
-	// The pending preview is still shown to the reader.
-	views, err := f.service.View(t.Context(), f.user.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	previewed := false
-	for _, v := range views {
-		previewed = previewed || len(v.Mapping.Segments) > 0
-	}
-	if !previewed {
-		t.Fatal("View lost the unconfirmed preview")
-	}
 	if err := f.st.UnassignUserFolder(t.Context(), f.user.ID, f.folder.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -563,59 +603,70 @@ func TestSuspendedPreviewNeedsConfirmationAgain(t *testing.T) {
 	if got := f.linked(t); got.State != store.AudiobookLinkNeedsMapping {
 		t.Fatalf("suspension confirmed an unaccepted preview: %+v", got)
 	}
-	if err := f.service.Mutate(t.Context(), f.user.ID, "item", f.linked(t).Generation, "confirm"); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.linked(t); got.State != store.AudiobookLinkActive {
-		t.Fatalf("confirm: %+v", got)
-	}
 }
 
-func TestConfirmKeepsAConfirmedLinearMapping(t *testing.T) {
-	f := newABSFixture(t, []string{"Intro", "Body"}, []string{"Intro", "Body"})
+func TestTranscriptSurvivesOnlyMetadataEdits(t *testing.T) {
+	titles := []string{"Chapter 1", "Chapter 2"}
+	f := newABSFixture(t, titles, titles)
+	f.files = []AudioFile{{Ino: "file1", Duration: 200}}
 	l := f.link(t)
-	if l.State != store.AudiobookLinkNeedsMapping {
-		t.Fatalf("link: %+v", l)
+	f.remote(time.Now().Add(-time.Minute), .25, false)
+	if rep := f.pass(t); rep.Pulled != 1 {
+		t.Fatal(rep)
 	}
-	if err := f.service.Mutate(t.Context(), f.user.ID, "item", l.Generation, "linear"); err != nil {
+	before := f.linked(t)
+	before.SessionsWatermarkMs = time.Now().Add(-time.Hour).UnixMilli()
+	if err := f.st.UpdateAudiobookCursor(t.Context(), f.user.ID, before); err != nil {
 		t.Fatal(err)
 	}
-	l = f.linked(t)
-	if !l.ConfirmedLinear || l.State != store.AudiobookLinkActive {
-		t.Fatalf("linear: %+v", l)
+	f.audio[0].Title = "Introduction"
+	if rep := f.pass(t); rep.Pushed != 0 || rep.Pulled != 0 {
+		t.Fatal(rep)
 	}
-	f.audio = evenAudio("Intro", "Body", "Credits")
+	got := f.linked(t)
+	if got.PushedSeq != before.PushedSeq || got.RemoteUpdatedMs != before.RemoteUpdatedMs || got.SessionsWatermarkMs != before.SessionsWatermarkMs {
+		t.Fatal("chapter edit reset sync cursors")
+	}
+	if got.State != store.AudiobookLinkActive || string(got.Mapping) != string(l.Mapping) || got.MappingKey == l.MappingKey {
+		t.Fatal("chapter edit lost transcript or did not refresh the key")
+	}
+	f.files[0].Ino = "replacement"
 	f.pass(t)
-	if l = f.linked(t); l.State != store.AudiobookLinkNeedsMapping || !l.ConfirmedLinear {
-		t.Fatalf("remap: %+v", l)
-	}
-	if err := f.service.Mutate(t.Context(), f.user.ID, "item", l.Generation, "confirm"); err != nil {
-		t.Fatalf("confirm linear: %v", err)
-	}
-	if got := f.linked(t); got.State != store.AudiobookLinkActive || !got.ConfirmedLinear {
-		t.Fatalf("confirm: %+v", got)
+	if got := f.linked(t); got.State != store.AudiobookLinkNeedsMapping || len(got.Mapping) != 0 {
+		t.Fatal("replacement reused the old transcript")
 	}
 }
 
-func TestMismatchedNumberedChaptersAllowWholeBookLinearFallback(t *testing.T) {
-	// Simulate an audiobook where a chapter was split into two sequentially
-	// numbered tracks so audio has more numbered chapters than the ebook.
-	f := newABSFixture(t,
-		[]string{"Chapter 1", "Chapter 2"},
-		[]string{"Chapter 1", "Chapter 2", "Chapter 3"})
-	l := f.link(t)
-	if l.State != store.AudiobookLinkNeedsMapping {
-		t.Fatalf("link: %+v", l)
-	}
-	views, err := f.service.View(t.Context(), f.user.ID)
-	if err != nil || len(views) != 1 || !views[0].LinearAllowed {
-		t.Fatalf("View LinearAllowed: %+v %v", views, err)
-	}
-	if err := f.service.Mutate(t.Context(), f.user.ID, "item", l.Generation, "linear"); err != nil {
-		t.Fatalf("linear fallback: %v", err)
-	}
-	if got := f.linked(t); !got.ConfirmedLinear || got.State != store.AudiobookLinkActive {
-		t.Fatalf("active linear: %+v", got)
+func TestExistingLinksRequireTranscript(t *testing.T) {
+	for _, linear := range []bool{false, true} {
+		titles := []string{"Chapter 1", "Chapter 2", "Chapter 3"}
+		f := newABSFixture(t, titles, titles)
+		l := f.pending(t)
+		if l.State != store.AudiobookLinkNeedsMapping {
+			t.Fatal("matched chapters activated sync")
+		}
+		l.State = store.AudiobookLinkActive
+		l.ConfirmedLinear = linear
+		l.MappingKey = ChaptersKey(l.EditionSHA, f.audio, 300, linear)
+		l.Mapping = []byte(fmt.Sprintf(`{"linear":%t,"segments":[{"a0":0,"a1":300,"b0":0,"b1":1}]}`, linear))
+		if err := f.st.UpdateAudiobookLink(t.Context(), f.user.ID, l); err != nil {
+			t.Fatal(err)
+		}
+		row, err := f.service.BookView(t.Context(), f.user.ID, f.bookID)
+		if err != nil || row.Link.State != store.AudiobookLinkNeedsMapping {
+			t.Fatal(row, err)
+		}
+		f.remote(time.Now().Add(-time.Minute), .5, false)
+		if rep := f.pass(t); rep.Pulled != 0 || rep.Pushed != 0 || f.linked(t).State != store.AudiobookLinkNeedsMapping {
+			t.Fatal(rep)
+		}
+		if got := f.linked(t); got.ConfirmedLinear || got.MappingKey != ChaptersKey(l.EditionSHA, f.audio, 300, false) || len(got.Mapping) != 0 {
+			t.Fatal("obsolete alignment survived demotion")
+		}
+		f.attach(t)
+		if rep := f.pass(t); rep.Pulled != 1 {
+			t.Fatal(rep)
+		}
 	}
 }
 
@@ -682,14 +733,13 @@ func TestFinishedAtTheSharedThreshold(t *testing.T) {
 func TestTranscriptExchange(t *testing.T) {
 	titles := []string{"Chapter 1", "Chapter 2", "Chapter 3"}
 	f := newABSFixture(t, titles, titles)
-	l := f.link(t)
+	// Overlapping chapter timestamps do not affect verified passages.
+	f.audio[1].Start = f.audio[0].End - 1
+	l := f.pending(t)
+	l.State = store.AudiobookLinkActive
 	l.Mapping = []byte(`{"duration":300,"transcribed":true,"resources":[{"href":"one.xhtml","start":0,"end":1}],"segments":[{"href":"one.xhtml","quote":"A timed passage","a0":20,"a1":40,"b0":0.5,"b1":0.7}]}`)
-	if err := f.st.AdjustAudiobookMapping(t.Context(), f.user.ID, l); err != nil {
+	if err := f.st.UpdateAudiobookLink(t.Context(), f.user.ID, l); err != nil {
 		t.Fatal(err)
-	}
-	req := AdjustmentRequest{Book: l.BookID, Item: l.ItemID, Generation: f.linked(t).Generation, Action: "offset", Points: 2}
-	if err := f.service.Adjust(t.Context(), f.user.ID, req); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("transcript offset: %v", err)
 	}
 	now := time.Now().Add(-time.Minute)
 	f.remote(now, .1, false)

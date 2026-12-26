@@ -47,54 +47,13 @@ func (m *mcpService) libraryRelations(ctx context.Context, userID string, books 
 		if len(raw) == 0 {
 			continue
 		}
-		values := map[string]string{}
-		for field, v := range raw {
-			var value string
-			if err := json.Unmarshal([]byte(v), &value); err != nil {
-				return libraryRelations{}, err
-			}
-			values[field] = value
-			switch field {
-			case "title":
-				b.Title = value
-			case "subtitle":
-				b.Subtitle = value
-			case "publisher":
-				b.Publisher = value
-			case "published_date":
-				b.PublishedDate = value
-			case "description":
-				b.Description = value
-			case "author":
-				cs := slices.DeleteFunc(rel.Contributors[b.ID], func(c store.BookContributor) bool { return c.Role == store.ContributorRoleAuthor })
-				if value != "" {
-					cs = append(cs, store.BookContributor{Name: value, Role: store.ContributorRoleAuthor})
-				}
-				rel.Contributors[b.ID] = cs
-			case "isbn":
-				rel.Identifiers[b.ID] = []store.BookIdentifier{{Scheme: "isbn", Value: value}}
-			case "language":
-				rel.Languages[b.ID] = metadataList(value)
-			case "tags":
-				rel.Tags[b.ID] = metadataList(value)
-			}
+		values, err := store.ApplyMetadataOverrides(b, &rel, raw)
+		if err != nil {
+			return libraryRelations{}, err
 		}
 		result.personal[b.ID] = values
 	}
 	return result, nil
-}
-
-func metadataList(value string) []string {
-	var names []string
-	seen := map[string]bool{}
-	for name := range strings.SplitSeq(value, "\n") {
-		key := metadata.NormalizeName(name)
-		if key != "" && !seen[key] {
-			names = append(names, strings.TrimSpace(name))
-			seen[key] = true
-		}
-	}
-	return names
 }
 
 func matchesName(names []string, filter string) bool {
@@ -160,16 +119,33 @@ func (h *undoHistory) lookup(id, grant string, now time.Time) (undoBatch, error)
 
 func (m *mcpService) metadataTool() mcp.Tool {
 	fields := map[string]any{}
-	for _, field := range []string{"title", "subtitle", "author", "description", "publisher", "published_date", "language", "isbn", "tags", "genres", "collections"} {
+	for field, desc := range map[string]string{
+		"title":          "Main book title.",
+		"subtitle":       "Subtitle shown separately from the title.",
+		"author":         "Author display name. Use consistent spelling across books.",
+		"description":    "Book synopsis or blurb.",
+		"publisher":      "Publisher or imprint.",
+		"published_date": "Publication date, e.g. 2022-10-04.",
+		"language":       "Language tags, one per line, e.g. fr or en-GB.",
+		"isbn":           "ISBN for this edition.",
+		"tags":           "Subject tags, one per line.",
+		"genres":         "Personal genres, one per line.",
+		"collections":    "Personal collection names, one per line.",
+	} {
 		limit, _ := metadataFieldLimit(field)
-		fields[field] = map[string]any{"type": []string{"string", "null"}, "maxLength": limit}
+		fields[field] = map[string]any{"type": []string{"string", "null"}, "description": desc, "maxLength": limit}
 	}
+	changes := objectSchema(fields)
+	changes["description"] = "Supply only changed fields. Set a field to null to restore its inherited value."
 	return mcp.Tool{Name: "edit_books", Title: "Edit private book details", Scope: oauth.ScopeLibraryWrite, Requires: oauth.ScopeLibrary, Write: true,
-		Description: "Preview and apply private metadata edits atomically to 1–25 books. Supply only changed fields. Use null to restore the catalog value. Separate tags, genres, collections and languages with newlines. Use one consistent author spelling across books to normalize names. To undo, supply undo_id instead of edits. Preview first, then repeat with confirm after approval.",
+		Description: "Correct private book metadata in one atomic batch or undo a recent batch. Supply exactly one of edits or undo_id. Preview either operation before applying.",
 		InputSchema: objectSchema(map[string]any{
-			"edits":   arrayProp(objectSchema(map[string]any{"book_id": strProp("Book ID.", maxIDLen), "fields": objectSchema(fields)}, "book_id", "fields"), 25),
-			"undo_id": strProp("Receipt from a previous batch on this connection.", 32),
-			"confirm": strProp("Confirmation digest from the preview.", 64),
+			"edits": arrayProp("Changes for 1–25 books. Include each work only once.", objectSchema(map[string]any{
+				"book_id": strProp("Book ID.", maxIDLen),
+				"fields":  changes,
+			}, "book_id", "fields"), 25),
+			"undo_id": strProp("Receipt from this connection, valid for up to 30 minutes.", 32),
+			"confirm": confirmProp(),
 		}), Call: m.editBooks}
 }
 

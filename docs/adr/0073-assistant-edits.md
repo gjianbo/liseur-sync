@@ -27,3 +27,26 @@ state to one grant. It detects a stale preview but cannot prove a human
 approved it. Clients must treat tool results as data and require the
 reader's approval. Readers should leave write access disabled for
 clients they do not trust to do so.
+
+## Where an edit shows
+
+A private edit is stored beside the catalog and never over it: identity
+matching, the scan and the cover cache keep reading what the folder said.
+Whatever draws a book for a reader lays the edit over the row itself with
+`store.OverrideTitle`, `OverrideAuthors` and `ApplyMetadataOverrides`. The
+assistant and every page of the web library (shelf, search, book page,
+series and contributor listings, the CSV exports) use the same functions,
+so a correction made in one is the value shown in the other.
+
+Contributors, series and tags are library-wide (ADR-0019), so a private
+edit never renames one. A contributor's page and a search facet keep the
+catalog's name, while the book listed under them shows the reader's.
+An author with no contributor page is drawn as text rather than a link.
+
+Native sync carries all eleven text fields through `/v1/works/{id}/metadata`
+and advertises changes through `/v1/metadata`. Liseur Android currently
+applies title, author, description and the separate cover choice.
+The catalog payload and OPDS stay as the folder described them. A native
+folder search with `personal=true` and both `library-read` and `sync`
+matches private titles and authors and returns their display values
+separately in `display_overrides`.

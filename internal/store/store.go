@@ -818,6 +818,7 @@ type UserBookWork struct {
 // mapped work. The zero value means every copy is missing or hidden.
 type WorkBookLink struct {
 	BookID    string
+	Title     string
 	MediaType string
 	CreatedAt time.Time
 }
@@ -931,6 +932,9 @@ type SearchQuery struct {
 	// index is deliberately shared and keeps indexing what the folder
 	// observed.
 	UserID string
+	// Personal matches this reader's title and author edits. Catalog-only
+	// callers leave it off. Books and facet names still come from the catalog.
+	Personal bool
 	// Text is what the person typed. It is treated as words to match,
 	// never as index syntax, so no character in it can change how the
 	// query is read.
@@ -2202,6 +2206,8 @@ type Store interface {
 	// different content is ErrIDMismatch and never rewrites a newer field.
 	WriteWorkMetadata(ctx context.Context, userID, workID string, item WorkMetadataWrite) error
 	EditCatalogMetadata(ctx context.Context, userID string, edits []CatalogMetadataEdit) error
+	// WorkDisplayOverrides returns private title and author edits keyed by work, including works with no catalog book.
+	WorkDisplayOverrides(ctx context.Context, userID string) (map[string]map[string]string, error)
 	CatalogMetadataForBooks(ctx context.Context, userID string, bookIDs []string) (map[string]map[string]string, error)
 	ReadWorkMetadata(ctx context.Context, userID, workID string) (WorkMetadata, error)
 	// PutWorkCover stores an already-rendered image and returns the stamp
@@ -2274,6 +2280,9 @@ type Store interface {
 	// Tokens.
 	CreateToken(ctx context.Context, t Token) error
 	TokenByHash(ctx context.Context, userID, sha256 string) (Token, error)
+	// TokenAllows rechecks the owner, expiry, revocation and scope of a
+	// previously authenticated token without loading other credentials.
+	TokenAllows(ctx context.Context, userID, tokenID string, scope Scope, now time.Time) (bool, error)
 	ListTokens(ctx context.Context, userID string) ([]Token, error)
 	UpdateTokenScopes(ctx context.Context, userID, tokenID string, scopes ScopeSet) error
 	RevokeToken(ctx context.Context, userID, tokenID string) error
@@ -2835,6 +2844,12 @@ type Store interface {
 	RollupsInRange(ctx context.Context, userID, fromDay, toDay string) ([]SessionRollup, error)
 	RollupsForWork(ctx context.Context, userID, workID string) ([]SessionRollup, error)
 
+	// NarrateToken returns the token a liseur-narrate server gave
+	// this instance when it paired, keyed by the server's base URL, or
+	// ErrNotFound. PutNarrateToken replaces it.
+	NarrateToken(ctx context.Context, url string) (string, error)
+	PutNarrateToken(ctx context.Context, url, token string) error
+
 	// Spotify audiobook connection and per-book pairings (per-user).
 	// SpotifyBookLink and PutSpotifyBookLink enforce the reader's folder
 	// grant on the catalog book.
@@ -2916,8 +2931,15 @@ type Store interface {
 	// Audiobookshelf server is which of the reader's works. A link is
 	// unique on both sides per peer, whatever its state.
 	//
+	// HasActiveAudiobookLink is a discovery hint across peers. Playback
+	// must still verify the current peer, recording and transcript.
+	HasActiveAudiobookLink(ctx context.Context, userID, bookID string) (bool, error)
 	// AudiobookLinks lists one peer's links for the account.
 	AudiobookLinks(ctx context.Context, userID, peer string) ([]AudiobookLink, error)
+	// AudiobookLinkHeaders omits mapping data. An empty bookID lists the peer.
+	AudiobookLinkHeaders(ctx context.Context, userID, peer, bookID string) ([]AudiobookLink, error)
+	// AudiobookLinkByItem reads one current link including its transcript.
+	AudiobookLinkByItem(ctx context.Context, userID, peer, itemID string) (AudiobookLink, error)
 	// AudiobookLinksForBook restricts the peer query to a single book so
 	// a range read never loads unrelated transcripts.
 	AudiobookLinksForBook(ctx context.Context, userID, peer, bookID string) ([]AudiobookLink, error)
@@ -2966,6 +2988,8 @@ type Store interface {
 	CatalogAudiobookByID(ctx context.Context, viewerID, audiobookID string) (CatalogAudiobook, error)
 	ActiveCatalogAudiobooks(ctx context.Context) ([]CatalogAudiobook, error)
 	BookAudiobookByBookID(ctx context.Context, viewerID, bookID string) (BookAudiobook, CatalogAudiobook, error)
+	// BookAudiobookHeader checks the same grants but omits the alignment JSON.
+	BookAudiobookHeader(ctx context.Context, viewerID, bookID string) (BookAudiobook, CatalogAudiobook, error)
 	ListBookAudiobooks(ctx context.Context) ([]BookAudiobook, error)
 	SetBookAudiobookTranscript(ctx context.Context, userID string, admin bool, link BookAudiobook, mapping []byte, at time.Time) error
 	UpsertBookAudiobook(ctx context.Context, link BookAudiobook, at time.Time) error
@@ -2973,6 +2997,9 @@ type Store interface {
 	// CatalogAudiobookByDigest finds an active audiobook by content
 	// digest, oldest first; ErrNotFound when none is visible.
 	CatalogAudiobookByDigest(ctx context.Context, viewerID, sha string) (CatalogAudiobook, error)
+	// RecordingBookIDs includes unaligned recordings and, when enabled,
+	// the reader's Audiobookshelf links for the current edition.
+	RecordingBookIDs(ctx context.Context, viewerID string, bookIDs []string, includeShelf bool) (map[string]bool, error)
 	// PlayableAudiobookBookIDs answers which of bookIDs this viewer can
 	// listen to: an active alignment whose digests still hold, with a
 	// grant on both the book's and the audiobook's folders.
@@ -3128,6 +3155,10 @@ type AudiobookLink struct {
 	// change on either side is noticed.
 	Mapping    []byte
 	MappingKey string
+	// These inputs to the download revision stay fixed for the life of
+	// the link, even when a new transcript rotates Generation.
+	RecordingGeneration string
+	RecordingMappingKey string
 	// PushedSeq is the newest local op already exchanged; PushedMark is
 	// what was last written to the peer, to recognise it coming back.
 	PushedSeq  int64

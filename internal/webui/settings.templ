@@ -271,7 +271,7 @@ templ settingsAdminBody(prefix string, lang Lang, csrf string, v settingsView) {
 		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminFolders), "Folders", v.Admin.View == settingsAdminFolders, lang)
 		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminMirror), "Mirror", v.Admin.View == settingsAdminMirror, lang)
 		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminAudiobookshelf), "Audiobookshelf", v.Admin.View == settingsAdminAudiobookshelf, lang)
-		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminTranscribe), "Transcription", v.Admin.View == settingsAdminTranscribe, lang)
+		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminNarrate), "Narration", v.Admin.View == settingsAdminNarrate, lang)
 		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminSpotify), "Spotify", v.Admin.View == settingsAdminSpotify, lang)
 		@settingsAdminTab(settingsAdminHref(prefix, settingsAdminAssistants), "AI assistants", v.Admin.View == settingsAdminAssistants, lang)
 	</nav>
@@ -285,8 +285,8 @@ templ settingsAdminBody(prefix string, lang Lang, csrf string, v settingsView) {
 		@adminMirrorBody(prefix, lang, csrf, v.Admin.Mirror, v.Flash)
 	} else if v.Admin.View == settingsAdminAudiobookshelf {
 		@adminAudiobookshelfBody(prefix, lang, csrf, v.Admin.AudiobookshelfPanel, v.Flash)
-	} else if v.Admin.View == settingsAdminTranscribe {
-		@adminTranscribe(prefix, lang, csrf, v.Admin.Transcribe, v.Flash)
+	} else if v.Admin.View == settingsAdminNarrate {
+		@adminNarrate(prefix, lang, csrf, v.Admin.Narrate, v.Flash)
 	} else if v.Admin.View == settingsAdminSpotify {
 		@adminSpotifyBody(prefix, lang, csrf, v.Admin.Spotify, v.Flash)
 	} else if v.Admin.View == settingsAdminAssistants {

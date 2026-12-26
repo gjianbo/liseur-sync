@@ -212,6 +212,7 @@ func Run(t *testing.T, open OpenFunc) {
 	t.Run("SearchFindsBooksByEverythingTheySay", func(t *testing.T) {
 		testSearchFindsBooksByEverythingTheySay(t, open)
 	})
+	t.Run("SearchPersonalMetadata", func(t *testing.T) { testSearchPersonalMetadata(t, open) })
 	t.Run("SearchFollowsTheCatalogItIndexes", func(t *testing.T) {
 		testSearchFollowsTheCatalogItIndexes(t, open)
 	})
@@ -384,6 +385,7 @@ func Run(t *testing.T, open OpenFunc) {
 	})
 	t.Run("Vocabulary", func(t *testing.T) { testVocabulary(t, open) })
 	t.Run("Spotify", func(t *testing.T) { testSpotify(t, open) })
+	t.Run("NarratePairing", func(t *testing.T) { testNarratePairing(t, open) })
 	t.Run("SpotifyStateWorkHead", func(t *testing.T) { testSpotifyStateWorkHead(t, open) })
 	t.Run("RotateSpotifyToken", func(t *testing.T) { testRotateSpotifyToken(t, open) })
 	t.Run("WorkTranslationsUpsert", func(t *testing.T) { testWorkTranslationsUpsert(t, open) })
@@ -530,6 +532,15 @@ func testTokens(t *testing.T, open OpenFunc) {
 	if err := s.CreateToken(ctx, tok); err != nil {
 		t.Fatal(err)
 	}
+	check := func(userID, id string, scope store.Scope, now time.Time, want bool) {
+		t.Helper()
+		if ok, err := s.TokenAllows(ctx, userID, id, scope, now); err != nil || ok != want {
+			t.Fatalf("token %s %s: got %t %v, want %t", id, scope, ok, err, want)
+		}
+	}
+	check(u.ID, tok.ID, store.ScopeLibraryRead, tok.CreatedAt, true)
+	check("u-other", tok.ID, store.ScopeLibraryRead, tok.CreatedAt, false)
+	check(u.ID, tok.ID, store.ScopeAdmin, tok.CreatedAt, false)
 	got, err := s.TokenByHash(ctx, u.ID, "deadbeef")
 	if err != nil {
 		t.Fatal(err)
@@ -548,6 +559,7 @@ func testTokens(t *testing.T, open OpenFunc) {
 		store.ScopeSet{store.ScopeLibraryRead, store.ScopeReadInsights}); err != nil {
 		t.Fatal(err)
 	}
+	check(u.ID, tok.ID, store.ScopeSync, tok.CreatedAt, false)
 	got, err = s.TokenByHash(ctx, u.ID, "deadbeef")
 	if err != nil || got.DeviceID != "d-boox" ||
 		got.Scopes.String() != "read-insights,library-read" {
@@ -569,9 +581,14 @@ func testTokens(t *testing.T, open OpenFunc) {
 	// need so the table does not grow for as long as someone reads.
 	second := tok
 	second.ID, second.SHA256 = "t2", "feedface"
+	expiry := tok.CreatedAt.Add(time.Hour).Truncate(time.Microsecond)
+	second.ExpiresAt = &expiry
 	if err := s.CreateToken(ctx, second); err != nil {
 		t.Fatal(err)
 	}
+	check(u.ID, tok.ID, store.ScopeLibraryRead, tok.CreatedAt, false)
+	check(u.ID, second.ID, store.ScopeLibraryRead, expiry.Add(-time.Microsecond), true)
+	check(u.ID, second.ID, store.ScopeLibraryRead, expiry, false)
 	if err := s.DeleteToken(ctx, "u-other", "t1"); err != store.ErrNotFound {
 		t.Fatalf("cross-user token delete: want ErrNotFound, got %v", err)
 	}
