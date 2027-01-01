@@ -54,6 +54,13 @@ func (s *Server) HandlePublication(w http.ResponseWriter, r *http.Request) {
 			"a Markdown book cannot be opened by the browser reader")
 		return
 	}
+	if isPDFMediaType(book.MediaType) {
+		// PDF reading is not served by the web reader; clients download the
+		// file and read it natively, like Markdown bundles.
+		writeError(w, http.StatusUnsupportedMediaType,
+			"a PDF cannot be opened by the browser reader")
+		return
+	}
 	idx, err := s.publicationIndex(r.Context(), book.ContentSHA256, file, size)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "invalid or unsupported EPUB")

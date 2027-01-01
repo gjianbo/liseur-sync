@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"strings"
 	"syscall"
 
 	"github.com/chmouel/liseur-sync/internal/calibre"
@@ -262,6 +263,12 @@ func (r *Reconciler) readCalibreBook(
 	}
 
 	calibreID := book.ID
+	// EPUB and KEPUB are the same zip container; PDF is its own format and
+	// clients decide how to read it from this media type alone.
+	mediaType := "application/epub+zip"
+	if strings.EqualFold(format.Format, "PDF") {
+		mediaType = "application/pdf"
+	}
 	obs := store.ObservedBook{
 		CalibreID:        &calibreID,
 		RelativePath:     relative,
@@ -270,7 +277,7 @@ func (r *Reconciler) readCalibreBook(
 		ContentSHA256:    hex.EncodeToString(digest.Sum(nil)),
 		PartialMD5:       fingerprint,
 		OriginalFilename: path.Base(relative),
-		MediaType:        "application/epub+zip",
+		MediaType:        mediaType,
 		Title:            book.Title,
 		Description:      book.Description,
 		Publisher:        book.Publisher,

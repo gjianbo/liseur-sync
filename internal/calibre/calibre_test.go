@@ -617,8 +617,12 @@ func TestReadableFormatsPrefersEPUBAndAcceptsKEPUB(t *testing.T) {
 		want:    []string{"kepub"},
 	}, {
 		name:    "formats this server cannot serve are not offered",
-		formats: []Format{{Format: "MOBI"}, {Format: "PDF"}, {Format: "AZW3"}},
+		formats: []Format{{Format: "MOBI"}, {Format: "AZW3"}},
 		want:    nil,
+	}, {
+		name:    "pdf is offered after the epub formats",
+		formats: []Format{{Format: "PDF"}, {Format: "KEPUB"}, {Format: "EPUB"}},
+		want:    []string{"EPUB", "KEPUB", "PDF"},
 	}, {
 		name:    "a book with no formats at all",
 		formats: nil,

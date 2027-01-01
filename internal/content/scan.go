@@ -29,12 +29,13 @@ const (
 	defaultMaxScanDepth = 32
 )
 
-// publicationExtension is the only file extension a sweep collects for books.
-// Ingest re-derives the media type from the bytes, so this is a cheap
-// filter to avoid staging every file in a user's home directory, not a
-// statement that the file is a valid EPUB.
+// publicationExtension is the default extension Place gives a plain EPUB
+// upload. Scans accept every publication extension the server knows, and
+// ingest re-derives the media type from the bytes, so this is a cheap
+// filter rather than a statement that a file is a valid publication.
 const (
 	publicationExtension = ".epub"
+	pdfExtension         = ".pdf"
 	audiobookExtension   = ".m4b"
 	cueExtension         = ".cue"
 )
@@ -267,7 +268,12 @@ func scanDirectory(
 }
 
 func isPublicationName(name string) bool {
-	return strings.EqualFold(path.Ext(name), publicationExtension)
+	switch strings.ToLower(path.Ext(name)) {
+	case publicationExtension, pdfExtension:
+		return true
+	default:
+		return false
+	}
 }
 
 func isAudiobookName(name string) bool {

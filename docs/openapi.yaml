@@ -2608,14 +2608,15 @@ paths:
                   type: string
                   format: binary
                   description: |
-                    The publication. An EPUB (`application/epub+zip`) or a
+                    The publication. An EPUB (`application/epub+zip`), a
                     Markdown book bundle
-                    (`application/vnd.liseur.gitbook+zip`). The name is a hint
-                    and the bytes are the fact: the server asks the EPUB
-                    validator first and, when that refuses, asks whether the
-                    bytes are a bundle — so an export named `book.epub` is
-                    taken as the bundle it is, and a plain archive named
-                    `book.zip` is refused as neither. Other parts are ignored.
+                    (`application/vnd.liseur.gitbook+zip`), or a PDF
+                    (`application/pdf`). The name is a hint and the bytes are
+                    the fact: the server reads an EPUB first, a `.zip` name as
+                    a bundle, and a `.pdf` name (or a `%PDF-` signature) as a
+                    PDF; a PDF that is broken or encrypted is refused, and a
+                    PDF offered to a Calibre folder is refused (PDF uploads go
+                    in plain folders only). Other parts are ignored.
       responses:
         "201":
           description: The book was written and the pass catalogued it.
@@ -2669,9 +2670,10 @@ paths:
         "413": { description: Larger than `content.max_upload_bytes` }
         "422": |
           Not a readable publication: bytes that are neither an EPUB that
-          parses nor a Markdown book bundle, or a bundle offered to a Calibre
-          folder (bundles go in plain folders only). A bundle whose name says
-          `.epub` is accepted; a ZIP that is not a bundle is not.
+          parses nor a Markdown book bundle nor an unencrypted PDF, or a
+          bundle/PDF offered to a Calibre folder (both go in plain folders
+          only). A bundle whose name says `.epub` is accepted; a ZIP that is
+          not a bundle is not.
         "503": { description: This server is running without a folder watcher }
 
   /v1/folders/{folder}/search:
@@ -3382,7 +3384,8 @@ paths:
         content digest. Fetch the position-list and package links with the
         same bearer token; a digest change means the client must reopen the
         publication. `HEAD` is also supported and returns the same headers
-        without a body.
+        without a body. Markdown bundles and PDFs have no browser-reader
+        manifest and answer 415; clients download and read them natively.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
@@ -3396,6 +3399,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error", description: "Unknown book, or no access" }
         "410": { $ref: "#/components/responses/Error", description: "The book has no readable file" }
+        "415": { $ref: "#/components/responses/Error", description: "The publication is a Markdown bundle or a PDF; the browser reader only opens EPUB" }
         "422": { $ref: "#/components/responses/Error", description: "The EPUB is invalid or unsupported" }
 
   /v1/books/{id}/publication/{digest}/positions.json:

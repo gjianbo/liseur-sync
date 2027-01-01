@@ -1,6 +1,8 @@
 package api
 
 import (
+	"mime"
+
 	"github.com/chmouel/liseur-sync/internal/gitbook"
 	"github.com/chmouel/liseur-sync/internal/store"
 )
@@ -12,6 +14,14 @@ import (
 // file somebody renamed cannot claim to be a bundle here.
 func isBundleMediaType(mediaType string) bool {
 	return mediaType == gitbook.MediaType
+}
+
+func isPDFMediaType(mediaType string) bool {
+	parsed, _, err := mime.ParseMediaType(mediaType)
+	if err != nil {
+		return false
+	}
+	return parsed == "application/pdf"
 }
 
 // withoutBundles drops Markdown bundles from a page bound for an OPDS feed.

@@ -12,6 +12,7 @@ import (
 	"github.com/chmouel/liseur-sync/internal/content"
 	"github.com/chmouel/liseur-sync/internal/epub"
 	"github.com/chmouel/liseur-sync/internal/gitbook"
+	pdfmeta "github.com/chmouel/liseur-sync/internal/pdf"
 )
 
 // inspectUpload decides what an uploaded file is by asking the validator
@@ -39,6 +40,13 @@ func (s *Server) inspectUpload(
 		// catalog gets from the pass. Nothing here can be written into a
 		// Calibre OPF, and a Calibre folder is refused before this point.
 		return content.KindBundle, epub.Metadata{}, nil
+	}
+	if strings.EqualFold(path.Ext(filename), ".pdf") || pdfmeta.LooksLikePDF(file, size) {
+		result, err := pdfmeta.Validate(ctx, file, size, pdfmeta.Limits{MaxBytes: s.Cfg.Content.MaxUploadBytes})
+		if err != nil {
+			return "", epub.Metadata{}, uploadPDFFailure(err)
+		}
+		return content.KindPDF, epub.Metadata{Title: result.Metadata.Title, Contributors: pdfAuthors(result.Metadata.Author)}, nil
 	}
 
 	result, err := epub.Validate(ctx, file, size, s.Cfg.EPUBLimits())
@@ -114,6 +122,27 @@ func uploadBundleFailure(err error) error {
 			"that file is not a readable Markdown book bundle: "+string(code))
 	}
 	return uploadFailure(err)
+}
+
+func uploadPDFFailure(err error) error {
+	switch {
+	case errors.Is(err, pdfmeta.ErrEncrypted):
+		return uploadErr(http.StatusUnprocessableEntity, "that PDF is encrypted and cannot be imported")
+	case errors.Is(err, pdfmeta.ErrTooLarge):
+		return uploadErr(http.StatusRequestEntityTooLarge, "that PDF is too large")
+	case errors.Is(err, pdfmeta.ErrInvalid):
+		return uploadErr(http.StatusUnprocessableEntity, "that file is not a readable PDF")
+	default:
+		return uploadFailure(err)
+	}
+}
+
+func pdfAuthors(author string) []epub.Contributor {
+	author = strings.TrimSpace(author)
+	if author == "" {
+		return nil
+	}
+	return []epub.Contributor{{Name: author, Role: "aut"}}
 }
 
 // uploadFailure is the answer to a validation that did not finish. A

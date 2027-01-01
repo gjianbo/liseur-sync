@@ -69,8 +69,8 @@ func Place(
 	}
 	defer root.Close()
 
-	if up.Kind == KindBundle && folder.Kind == store.FolderCalibre {
-		return "", ErrBundleNotInCalibre
+	if err := refuseUnsupportedInCalibre(folder, up); err != nil {
+		return "", err
 	}
 	stem := bookStem(up)
 	suffix := bundleSuffix(up)
@@ -108,7 +108,7 @@ func copyInto(ctx context.Context, dst *os.File, src io.Reader) error {
 // care what the file is called — so anything doubtful is replaced rather
 // than escaped, and a name that survives to nothing becomes "book".
 func SanitizeBookFilename(name string) string {
-	name = strings.TrimSuffix(name, ".epub")
+	name = trimPublicationExtension(name)
 	var b strings.Builder
 	for _, r := range name {
 		switch {
@@ -140,6 +140,16 @@ func SanitizeBookFilename(name string) string {
 		}
 	}
 	return out
+}
+
+func trimPublicationExtension(name string) string {
+	ext := path.Ext(name)
+	switch strings.ToLower(ext) {
+	case publicationExtension, pdfExtension, bundleExtension:
+		return strings.TrimSuffix(name, ext)
+	default:
+		return name
+	}
 }
 
 // BookFilenameFrom builds the base filename for an uploaded publication:
@@ -224,7 +234,7 @@ func (i *Ingester) Ingest(
 ) (string, error) {
 	// Before the folder decides how it writes: a Calibre library writes
 	// through its own path, so a refusal kept inside Place never ran.
-	if err := refuseBundleInCalibre(folder, up); err != nil {
+	if err := refuseUnsupportedInCalibre(folder, up); err != nil {
 		return "", err
 	}
 	place := Place
@@ -244,7 +254,7 @@ func (i *Ingester) Ingest(
 // otherwise both collapse into one unhelpful 500.
 func classifyPlaceError(err error) error {
 	switch {
-	case errors.Is(err, ErrUploadsRefused), errors.Is(err, ErrBundleNotInCalibre):
+	case errors.Is(err, ErrUploadsRefused), errors.Is(err, ErrBundleNotInCalibre), errors.Is(err, ErrPDFNotInCalibre):
 		return err
 	case errors.Is(err, syscall.EROFS):
 		return fmt.Errorf("%w: %w", ErrFolderReadOnly, err)

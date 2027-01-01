@@ -115,3 +115,40 @@ func TestABookWithNoFileAtAllIsStillUnreadable(t *testing.T) {
 		t.Fatal("a book with no file on the disk was read successfully")
 	}
 }
+
+// TestAPDFOnlyCalibreBookIsServedAsPDF. A Calibre book whose only format is
+// PDF is catalogued with application/pdf so clients can download and sync it,
+// while the browser reader keeps refusing to preview it.
+func TestAPDFOnlyCalibreBookIsServedAsPDF(t *testing.T) {
+	root := t.TempDir()
+	dir := "Pierce Brown/Dark Age (16)"
+	pdfPath := filepath.Join(root, dir, "Dark Age.pdf")
+	if err := os.MkdirAll(filepath.Dir(pdfPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pdfPath, []byte("%PDF-1.4\n%%EOF\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	opened, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+
+	book := calibre.Book{
+		ID: 16, Title: "Dark Age", Path: dir,
+		Formats: []calibre.Format{{Format: "PDF", Name: "Dark Age"}},
+	}
+	obs, err := testReconciler(newFakeCatalog()).readCalibreBookFormats(
+		context.Background(), opened, book, book.ReadableFormats())
+	if err != nil {
+		t.Fatalf("a PDF-only Calibre book was called unreadable: %v", err)
+	}
+	if want := filepath.Join(dir, "Dark Age.pdf"); obs.RelativePath != want {
+		t.Errorf("read %q, want %q", obs.RelativePath, want)
+	}
+	if obs.MediaType != "application/pdf" {
+		t.Errorf("media type = %q, want application/pdf", obs.MediaType)
+	}
+}

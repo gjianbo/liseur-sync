@@ -1437,6 +1437,16 @@ Position and annotation payloads for these books carry an opaque locator of
 their own. Nothing in the op or annotation protocol changes, and this server
 does not interpret the locator's shape.
 
+A PDF is catalogued with `media_type` set to `application/pdf`, its `sha256`
+and, where the file declares them, the title and author from its `/Info`
+dictionary. The server does not render or preview it: the browser reader
+answers `415`, and OPDS feeds carry it with an `application/pdf` acquisition
+type so a PDF reader can download it. Uploads go to plain folders only (a
+Calibre library refuses them before anything is written); a PDF already in a
+Calibre library is catalogued from its `PDF` format row. Clients read PDFs
+natively and sync positions and annotations through the same opaque-locator
+rules as EPUBs.
+
 `sha256` is the digest of the file's content. It is what a client
 holding local files matches against the catalog, and it is never the
 address of anything inside the server. `size_bytes` is the length the

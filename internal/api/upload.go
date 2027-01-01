@@ -251,15 +251,20 @@ func (s *Server) receiveUpload(
 	}
 	defer spooled.cleanup()
 
-	// A bundle cannot live in a Calibre library — Calibre's inventory is
-	// metadata.db, and a file it does not list is a book nobody can see. The
-	// answer belongs here rather than at the write, because everything
-	// between costs something a refusal does not need: the digest lookup, a
-	// cover extracted from an archive that has none, and the spool still on
-	// disk while it all happens.
-	if folder.Kind == store.FolderCalibre && spooled.kind == content.KindBundle {
-		return UploadResult{}, uploadErr(http.StatusUnprocessableEntity,
-			"a Markdown book goes into a plain folder, not a Calibre library")
+	// A bundle/PDF cannot live in a Calibre library through this path —
+	// Calibre's inventory is metadata.db and our Calibre writer currently
+	// records EPUB format rows only. The answer belongs here rather than at
+	// the write, because everything between costs something a refusal does
+	// not need.
+	if folder.Kind == store.FolderCalibre {
+		switch spooled.kind {
+		case content.KindBundle:
+			return UploadResult{}, uploadErr(http.StatusUnprocessableEntity,
+				"a Markdown book goes into a plain folder, not a Calibre library")
+		case content.KindPDF:
+			return UploadResult{}, uploadErr(http.StatusUnprocessableEntity,
+				"a PDF cannot be uploaded into a Calibre folder yet; use a plain folder")
+		}
 	}
 
 	// From here to the write, one at a time: the check below is only
@@ -313,6 +318,10 @@ func (s *Server) receiveUpload(
 	if errors.Is(err, content.ErrBundleNotInCalibre) {
 		return UploadResult{}, uploadErr(http.StatusUnprocessableEntity,
 			"a Markdown book goes into a plain folder, not a Calibre library")
+	}
+	if errors.Is(err, content.ErrPDFNotInCalibre) {
+		return UploadResult{}, uploadErr(http.StatusUnprocessableEntity,
+			"a PDF cannot be uploaded into a Calibre folder yet; use a plain folder")
 	}
 	if errors.Is(err, content.ErrFolderReadOnly) {
 		return UploadResult{}, uploadErr(http.StatusConflict,
@@ -417,7 +426,7 @@ func (s *Server) spoolUpload(
 		return spooledUpload{}, uploadErr(http.StatusInternalServerError,
 			"upload could not be stored")
 	}
-	file, err := os.CreateTemp(dir, "upload-*.epub")
+	file, err := os.CreateTemp(dir, "upload-*")
 	if err != nil {
 		return spooledUpload{}, uploadErr(http.StatusInternalServerError,
 			"upload could not be stored")

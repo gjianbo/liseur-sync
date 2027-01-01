@@ -26,17 +26,29 @@ import (
 var ErrBundleNotInCalibre = errors.New(
 	"content: a Markdown bundle cannot be placed in a Calibre folder")
 
-// refuseBundleInCalibre answers before a folder is chosen whether this upload
+// ErrPDFNotInCalibre refuses a PDF for a Calibre folder until the Calibre
+// writer records PDF formats. A wrong format row would make the book look
+// like an EPUB.
+var ErrPDFNotInCalibre = errors.New(
+	"content: a PDF cannot be placed in a Calibre folder")
+
+// refuseUnsupportedInCalibre answers before a folder is chosen whether this
 // may go in at all.
 //
 // It has to live above the dispatch: a Calibre folder is written by
 // placeCalibre, which never reaches Place, so a check inside Place alone let a
-// bundle into a Calibre library — where it became a metadata.db row and a
-// directory whose "EPUB" is an archive nothing can open. A refusal has to be
-// the answer to the folder, not to the path one folder happens to take.
-func refuseBundleInCalibre(folder store.Folder, up Upload) error {
-	if up.Kind == KindBundle && folder.Kind == store.FolderCalibre {
+// bundle/PDF into a Calibre library with the wrong format record. A refusal
+// has to be the answer to the folder, not to the path one folder happens to
+// take.
+func refuseUnsupportedInCalibre(folder store.Folder, up Upload) error {
+	if folder.Kind != store.FolderCalibre {
+		return nil
+	}
+	switch up.Kind {
+	case KindBundle:
 		return ErrBundleNotInCalibre
+	case KindPDF:
+		return ErrPDFNotInCalibre
 	}
 	return nil
 }
@@ -52,6 +64,7 @@ const (
 	// keeps saying what it always meant.
 	KindEPUB   PublicationKind = ""
 	KindBundle PublicationKind = "gitbook"
+	KindPDF    PublicationKind = "pdf"
 )
 
 // bundleExtension is the extension a Markdown book bundle carries.
@@ -67,6 +80,10 @@ const bundleExtension = ".zip"
 // the pass, so a plain ZIP in a watched folder is simply not a book.
 func isBundleName(name string) bool {
 	return strings.EqualFold(path.Ext(name), bundleExtension)
+}
+
+func isPDFName(name string) bool {
+	return strings.EqualFold(path.Ext(name), pdfExtension)
 }
 
 // bundleLimits returns the limits this reconciler validates bundles with.
@@ -183,6 +200,9 @@ func (r *Reconciler) readObservedBook(
 	if isBundleName(file.RelativePath) {
 		return r.readNamedBundle(ctx, rootPath, file, inSeries)
 	}
+	if isPDFName(file.RelativePath) {
+		return r.readNamedPDF(ctx, rootPath, file, inSeries)
+	}
 	// EPUB first, bundle second, and the order is not free either way: both
 	// formats are ZIPs and both validators walk every entry, so whichever
 	// runs first reads the whole file. It is a count argument — EPUBs are the
@@ -203,6 +223,13 @@ func (r *Reconciler) readObservedBook(
 	}
 	if isBundle {
 		return bundled, true, nil
+	}
+	pdfObs, isPDF, err := r.pdfAfterEPUBRefusal(ctx, rootPath, file, inSeries)
+	if err != nil {
+		return store.ObservedBook{}, false, err
+	}
+	if isPDF {
+		return pdfObs, true, nil
 	}
 	return obs, true, nil
 }
@@ -362,36 +389,49 @@ func bundleFilename(relative string) string {
 // A bundle keeps the .zip its reader exported: the scanner looks for that
 // extension, and a bundle renamed to .epub would be handed to the EPUB
 // validator, fail, and — because a failed EPUB is catalogued from its name
-// — become a book nothing can open.
+// — become a book nothing can open. A PDF keeps its own extension for the
+// same reason.
 func bundleSuffix(up Upload) string {
-	if up.Kind == KindBundle {
+	switch up.Kind {
+	case KindBundle:
 		return bundleExtension
+	case KindPDF:
+		return pdfExtension
+	default:
+		return publicationExtension
 	}
-	return publicationExtension
 }
 
 // bookStem is the name Place builds candidates from.
 //
-// SanitizeBookFilename strips a ".epub" and nothing else, because that was the
-// only publication it knew, and it does it case-sensitively. The extension a
-// scan looks for is added back by bundleSuffix, never carried in from the
-// request, so whatever the request called the file has to come off first — or
-// "Harness.zip" is written as "Harness.zip.zip" and "Harness.ZIP" as
-// "Harness.ZIP.zip". EqualFold because the dispatch accepts ".ZIP" as a name.
+// The extension a scan looks for is added back by bundleSuffix, never carried
+// in from the request, so whatever the request called the file has to come off
+// first — or "Harness.zip" is written as "Harness.zip.zip" and "Harness.ZIP"
+// as "Harness.ZIP.zip". Every known publication/archive extension is stripped
+// case-insensitively because the dispatch accepts ".ZIP", ".PDF" and ".EPUB"
+// as names while the bytes decide what the file really is.
 func bookStem(up Upload) string {
 	stem := SanitizeBookFilename(up.Base)
-	// Either extension comes off, not just the kind's own: the name a file
-	// arrived under is a hint the dispatch has already stopped believing, and
-	// a bundle exported as "Book.EPUB" must not be written as
-	// "Book.EPUB.zip".
-	if ext := path.Ext(stem); strings.EqualFold(ext, bundleExtension) ||
-		strings.EqualFold(ext, publicationExtension) {
+	// Any known publication/archive extension comes off, not just the kind's
+	// own: the name a file arrived under is a hint the dispatch has already
+	// stopped believing, and a bundle exported as "Book.EPUB" must not be
+	// written as "Book.EPUB.zip".
+	if ext := path.Ext(stem); isKnownUploadExtension(ext) {
 		stem = stem[:len(stem)-len(ext)]
 	}
 	if stem == "" {
 		stem = "book"
 	}
 	return stem
+}
+
+func isKnownUploadExtension(ext string) bool {
+	switch strings.ToLower(ext) {
+	case publicationExtension, pdfExtension, bundleExtension:
+		return true
+	default:
+		return false
+	}
 }
 
 // candidateName is the Nth name Place may use for a book.

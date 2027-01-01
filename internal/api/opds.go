@@ -320,9 +320,12 @@ func opdsBookEntry(b store.CatalogBook, contributors []store.BookContributor) op
 		Publisher: b.Publisher,
 		Issued:    b.PublishedDate,
 		Links: []opdsLink{{
+			// The acquisition link carries what the file actually is: an
+			// EPUB reader that insists on application/epub+zip would try to
+			// parse a PDF, and a PDF reader looks for application/pdf.
 			Rel:  opdsAcquisitionRel,
 			Href: opdsPrefix + "/books/" + url.PathEscape(b.ID) + "/download",
-			Type: "application/epub+zip",
+			Type: downloadMediaType(b.MediaType),
 		}, {
 			// Readers fetch covers with the same Basic credential they
 			// used for the feed, which is why they are reachable under

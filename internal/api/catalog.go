@@ -538,7 +538,7 @@ func downloadMediaType(stored string) string {
 		return "application/epub+zip"
 	}
 	switch parsed {
-	case "application/epub+zip", "application/octet-stream":
+	case "application/epub+zip", "application/pdf", "application/octet-stream":
 		return parsed
 	default:
 		return "application/octet-stream"
@@ -554,10 +554,14 @@ func downloadFilename(b store.CatalogBook) string {
 	if name == "" {
 		// The extension is the only hint a client gets about what it just
 		// downloaded, so a bundle must not arrive called "book.epub".
-		if isBundleMediaType(b.MediaType) {
+		switch {
+		case isBundleMediaType(b.MediaType):
 			return "book.zip"
+		case isPDFMediaType(b.MediaType):
+			return "book.pdf"
+		default:
+			return "book.epub"
 		}
-		name = "book.epub"
 	}
 	return name
 }

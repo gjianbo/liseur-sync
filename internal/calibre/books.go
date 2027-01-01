@@ -81,7 +81,11 @@ func (b Book) CoverPath() string { return path.Join(b.Path, CoverName) }
 // EPUB comes first because those injected spans shift the document
 // structure a reading position is expressed against, so when both files
 // are present the plain one is the stabler thing to point at.
-var readableFormats = []string{"EPUB", "KEPUB"}
+//
+// PDF comes last: the server stores and serves it for the native readers
+// and for sync, but its own browser reader does not preview it, so a book
+// that also exists as EPUB stays with the EPUB.
+var readableFormats = []string{"EPUB", "KEPUB", "PDF"}
 
 // ReadableFormats returns the book's servable formats, most preferred
 // first. A book with none is still a book — it is in the catalog and
